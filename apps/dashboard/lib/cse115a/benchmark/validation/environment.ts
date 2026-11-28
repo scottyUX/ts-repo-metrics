@@ -845,6 +845,24 @@ export async function detectPythonEnvironment(probe: RepoProbe): Promise<Environ
   return { supported: true, runners: ["pytest"], packageManager, packageDir, installDir, installCommand, testSteps, env, dockerfile, image, pytestDeclared, ...(systemPackages.length ? { systemPackages } : {}) };
 }
 
+/**
+ * The files that make the suite's package directory a package: `package.json` for JavaScript, the
+ * Python manifests for Python. [] for the repository root, which exists in every state.
+ */
+export function packageManifestPaths(env: Environment): string[] {
+  if (!env.packageDir) return [];
+  const names = env.runners.includes("pytest") ? PY_MANIFESTS : ["package.json"];
+  return names.map((name) => joinPath(env.packageDir, name));
+}
+
+/** Whether the suite's package exists in a tree: one of packageManifestPaths is there (always, for the root). */
+export async function packageExists(env: Environment, read: FileReader): Promise<boolean> {
+  const paths = packageManifestPaths(env);
+  if (!paths.length) return true;
+  for (const path of paths) if ((await read(path)) != null) return true;
+  return false;
+}
+
 async function anyExists(dir: string, names: readonly string[], exists: (dir: string, name: string) => Promise<boolean>): Promise<boolean> {
   for (const name of names) if (await exists(dir, name)) return true;
   return false;

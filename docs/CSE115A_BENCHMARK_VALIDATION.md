@@ -28,6 +28,17 @@ state and uses it to reject PRs whose tests behave abnormally across the three. 
 runs the base state for the same reason: a test that passed at base but produced no result once
 the test patch was applied can only be judged against base (see the fallback rule below).
 
+The environment is detected on the R2 tree, so a suite's package directory can be one the fix
+creates. Before the runs, the validator checks, for each suite whose package is not the
+repository root, whether the package exists at base (R0) and after the test patch (R1): one of its
+manifests (`package.json` for JavaScript; `pyproject.toml`, `requirements.txt`, `setup.py` or
+`setup.cfg` for Python) is there. In a state where it is not (no folder yet, or the test patch
+made the folder with only tests in it), that suite starts no container and reports no tests, so
+its tests are absent there instead of the run failing to `cd` into a missing folder (`env_error`
+"docker run exited 1"). Its tests are then judged absent-to-pass from R2 as usual. The batch log
+says which suite and states (`python in scanner: the package does not exist in r0, r1, so those
+states have no tests for it`). R2 always runs (#462).
+
 Each state is run three times (`RUNS_PER_STATE` in `compareRuns.ts`). A test whose result differs
 between any two runs of the same state is flaky: it is excluded from every list and reported
 separately. Repeat counts in the family range

@@ -61,6 +61,11 @@ export type RunPlan = {
   isolatedCheckout?: boolean;
   /** Extra files written into /patches next to the patches (name → contents). */
   extraFiles?: Record<string, string>;
+  /**
+   * States in which the suite's package does not exist (the fix, or the test patch, creates it):
+   * runs in them start no container and report no tests for this suite. None when empty or unset.
+   */
+  absentStates?: State[];
 };
 
 /** What a coverage run leaves: the test results, and every file under $REPORT_DIR/coverage (path inside it → text). */
@@ -84,6 +89,7 @@ export function runName(state: State, attempt: number): string {
  * Runs each state RUNS_PER_STATE times, in order, and returns every result plus elapsed ms per run.
  * With several plans (one per suite), every run runs each suite in turn, each in its own container
  * on the same checkout state, and merges their results into one map; the run's time is the sum.
+ * A suite whose package does not exist in a state (`absentStates`) reports no tests there.
  */
 export async function runThreeStates(plan: RunPlan | RunPlan[], runner: SuiteRunner): Promise<ThreeStates> {
   const plans = Array.isArray(plan) ? plan : [plan];
@@ -93,7 +99,7 @@ export async function runThreeStates(plan: RunPlan | RunPlan[], runner: SuiteRun
     for (let attempt = 1; attempt <= RUNS_PER_STATE; attempt++) {
       const started = Date.now();
       const perSuite: RunResults[] = [];
-      for (const p of plans) perSuite.push(await runner.runSuite(p, state, attempt));
+      for (const p of plans) perSuite.push(p.absentStates?.includes(state) ? {} : await runner.runSuite(p, state, attempt));
       results.push(perSuite.length === 1 ? perSuite[0] : mergeSuiteResults(perSuite, plans, runName(state, attempt)));
       timings[runName(state, attempt)] = Date.now() - started;
     }
