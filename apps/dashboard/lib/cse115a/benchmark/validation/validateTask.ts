@@ -6,7 +6,7 @@
 
 import { compareRuns, type Comparison, type RunResults } from "@/lib/cse115a/benchmark/validation/compareRuns";
 import { envLanguage, installPlan, suiteLabel, type Environment, type NodeSource, type SuiteLanguage, type Unsupported } from "@/lib/cse115a/benchmark/validation/environment";
-import { containerScript, InstallError, runThreeStates, SuiteCollisionError, type RunPlan, type SuiteRunner, type ThreeStates } from "@/lib/cse115a/benchmark/validation/runner";
+import { containerScript, InstallError, runThreeStates, SuiteCollisionError, type RunPlan, type State, type SuiteRunner, type ThreeStates } from "@/lib/cse115a/benchmark/validation/runner";
 import type { FixCoverage, UntestedSource } from "@/lib/cse115a/benchmark/validation/fixCoverage";
 import { harborEnvFrom, type HarborEnv, type HarborGold } from "@/lib/cse115a/benchmark/validation/harbor";
 import type { RebuildProvenance } from "@/lib/cse115a/benchmark/validation/rebuildRow";
@@ -281,6 +281,11 @@ export type ValidateInput = {
    * called only for a validated result. Absent (as in most tests): the field is not computed.
    */
   withPostFixTree?: <T>(fn: (read: ReadFile) => Promise<T>) => Promise<T>;
+  /**
+   * Per suite, in the order of `env.suites` (or the one suite): the states in which its package does
+   * not exist (see packageExists), which then have no tests for it. Absent: every package exists.
+   */
+  absentStates?: State[][];
 };
 
 /** Which report formats the environment's runners produce, e.g. `vitest-json` or `pytest-json`. */
@@ -316,6 +321,7 @@ export function suitePlan(input: Pick<ValidateInput, "row" | "repoDir" | "timeou
     image: env.image,
     timeoutSeconds: input.timeoutSeconds,
     services: env.services ?? [],
+    ...(env.systemPackages?.length ? { systemPackages: [...env.systemPackages] } : {}),
   };
   const installs = installPlan(env);
   const nodeSource = nodeSourceLabel(env);
@@ -337,7 +343,11 @@ export async function validateTask(input: ValidateInput): Promise<ValidationResu
   const { row, env } = input;
   const suiteEnvs = env.suites?.length ? env.suites : [env];
   const multi = suiteEnvs.length > 1;
-  const plans = suiteEnvs.map((suite) => ({ ...suitePlan(input, suite), ...(multi ? { label: suiteLabel({ language: envLanguage(suite), packageDir: suite.packageDir }) } : {}) }));
+  const plans = suiteEnvs.map((suite, i) => ({
+    ...suitePlan(input, suite),
+    ...(multi ? { label: suiteLabel({ language: envLanguage(suite), packageDir: suite.packageDir }) } : {}),
+    ...(input.absentStates?.[i]?.length ? { absentStates: input.absentStates[i] } : {}),
+  }));
   const installs = installPlan(env);
   const nodeSource = nodeSourceLabel(env);
   const provenance = { install_dirs: installs.map((s) => s.dir), ...(nodeSource ? { node_source: nodeSource } : {}), harbor_env: harborEnvFrom(env) };

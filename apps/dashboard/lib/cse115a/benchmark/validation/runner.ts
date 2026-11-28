@@ -9,6 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { randomBytes } from "node:crypto";
 import { RUNS_PER_STATE, type RunResults, type StateRuns } from "@/lib/cse115a/benchmark/validation/compareRuns";
+import { aptInstallCommand } from "@/lib/cse115a/benchmark/validation/environment";
 import { NODE_TEST_REPORTER_SOURCE } from "@/lib/cse115a/benchmark/validation/nodeTestReporter";
 import { PYTEST_REPORTER_MODULE, PYTEST_REPORTER_SOURCE } from "@/lib/cse115a/benchmark/validation/pytestReporter";
 import { serviceProvenance, type Service } from "@/lib/cse115a/benchmark/validation/services";
@@ -42,6 +43,8 @@ export type RunPlan = {
   services?: Service[];
   /** Installs run in order instead of `installCommand` in `installDir` (CI's install steps); none when empty. */
   installSteps?: Array<{ dir: string; command: string }>;
+  /** Debian packages apt-get installs before the installs, inside the install guard; none when empty or unset. */
+  systemPackages?: string[];
   /** Comment lines put at the top of the script: how the environment was chosen (provenance only). */
   notes?: string[];
   /**
@@ -58,6 +61,11 @@ export type RunPlan = {
   isolatedCheckout?: boolean;
   /** Extra files written into /patches next to the patches (name → contents). */
   extraFiles?: Record<string, string>;
+  /**
+   * States in which the suite's package does not exist (the fix, or the test patch, creates it):
+   * runs in them start no container and report no tests for this suite. None when empty or unset.
+   */
+  absentStates?: State[];
 };
 
 /** What a coverage run leaves: the test results, and every file under $REPORT_DIR/coverage (path inside it → text). */
@@ -81,6 +89,7 @@ export function runName(state: State, attempt: number): string {
  * Runs each state RUNS_PER_STATE times, in order, and returns every result plus elapsed ms per run.
  * With several plans (one per suite), every run runs each suite in turn, each in its own container
  * on the same checkout state, and merges their results into one map; the run's time is the sum.
+ * A suite whose package does not exist in a state (`absentStates`) reports no tests there.
  */
 export async function runThreeStates(plan: RunPlan | RunPlan[], runner: SuiteRunner): Promise<ThreeStates> {
   const plans = Array.isArray(plan) ? plan : [plan];
@@ -90,7 +99,7 @@ export async function runThreeStates(plan: RunPlan | RunPlan[], runner: SuiteRun
     for (let attempt = 1; attempt <= RUNS_PER_STATE; attempt++) {
       const started = Date.now();
       const perSuite: RunResults[] = [];
-      for (const p of plans) perSuite.push(await runner.runSuite(p, state, attempt));
+      for (const p of plans) perSuite.push(p.absentStates?.includes(state) ? {} : await runner.runSuite(p, state, attempt));
       results.push(perSuite.length === 1 ? perSuite[0] : mergeSuiteResults(perSuite, plans, runName(state, attempt)));
       timings[runName(state, attempt)] = Date.now() - started;
     }
@@ -140,6 +149,7 @@ export function containerScript(plan: RunPlan, state: State): string {
   if (state !== "r0") lines.push("git apply --whitespace=nowarn /patches/test.diff");
   if (state === "r2") lines.push("git apply --whitespace=nowarn /patches/fix.diff");
   const installs = plan.installSteps?.length ? plan.installSteps : [{ dir: plan.installDir, command: plan.installCommand }];
+  if (plan.systemPackages?.length) lines.push(installGuard(aptInstallCommand(plan.systemPackages)));
   for (const step of installs) lines.push(sub(step.dir), installGuard(step.command));
   // The schema step runs from the repository root, as CI runs it, against the run's own database.
   const schema = services.map((s) => s.schemaCommand).filter((c): c is string => Boolean(c));

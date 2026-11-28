@@ -28,6 +28,17 @@ state and uses it to reject PRs whose tests behave abnormally across the three. 
 runs the base state for the same reason: a test that passed at base but produced no result once
 the test patch was applied can only be judged against base (see the fallback rule below).
 
+The environment is detected on the R2 tree, so a suite's package directory can be one the fix
+creates. Before the runs, the validator checks, for each suite whose package is not the
+repository root, whether the package exists at base (R0) and after the test patch (R1): one of its
+manifests (`package.json` for JavaScript; `pyproject.toml`, `requirements.txt`, `setup.py` or
+`setup.cfg` for Python) is there. In a state where it is not (no folder yet, or the test patch
+made the folder with only tests in it), that suite starts no container and reports no tests, so
+its tests are absent there instead of the run failing to `cd` into a missing folder (`env_error`
+"docker run exited 1"). Its tests are then judged absent-to-pass from R2 as usual. The batch log
+says which suite and states (`python in scanner: the package does not exist in r0, r1, so those
+states have no tests for it`). R2 always runs (#462).
+
 Each state is run three times (`RUNS_PER_STATE` in `compareRuns.ts`). A test whose result differs
 between any two runs of the same state is flaky: it is excluded from every list and reported
 separately. Repeat counts in the family range
@@ -413,6 +424,16 @@ has no Alembic. Nothing installed lands in the mounted checkout, and
 `PYTHONDONTWRITEBYTECODE` keeps `.pyc` files out of it. pip, uv and Poetry downloads share the
 batch's cache folder like npm's.
 
+One system library rule (#462): when a Python manifest of the package (the four above, or one of
+the extra requirement files), comments left out, names `opencv-python`, the run first does
+`apt-get update && apt-get install -y --no-install-recommends libgl1 libglib2.0-0`, inside its own
+install guard (a failure is `env_error`), after the patches and before the Python install. Without
+them `import cv2` stops with `libGL.so.1: cannot open shared object file` and every file that
+imports it never loads. `opencv-python-headless` and other names that only start the same get
+nothing. The packages are in the Dockerfile provenance, `eval_script`, the "Environment:" log line
+and the Harbor recipe (`system_packages`, absent when none), whose Dockerfile installs them before
+the checkout. There is no wider list of system packages.
+
 pytest runs from the package directory. When that directory is not the root and has an
 `__init__.py`, it is itself a Python package whose code imports itself by its own name
 (`from backend.models import Item`), as when the repository runs `pytest backend/tests` from the
@@ -470,7 +491,14 @@ containers and the network are removed after every try, including a timeout and 
 and the database's log is appended to the run log when a run fails. The service (image, env,
 URL, schema command) is recorded in the result's `services` and as comment lines at the top of
 `eval_script`. A repository with no Postgres service in CI runs exactly as before, with the
-placeholder `DATABASE_URL`.
+placeholder `DATABASE_URL`, with one exception (#462): when the job that runs the suite has no
+`services:` at all and sets `DATABASE_URL` for its tests (the test step's `env`, else the job's,
+else the workflow's, `${{ env.X }}` resolved), that value replaces the placeholder in the run, the
+Dockerfile provenance and the Harbor recipe. Such a URL is the repository's own test database (a
+SQLite file, `sqlite:///:memory:`); the placeholder would override it, since the code's settings
+default and dotenv both give way to a variable that is already set, and send the tests to a
+Postgres nobody runs. A value that is still an expression (`${{ secrets.DB }}`), and a job with a
+service the validator does not start (MySQL), keep the placeholder.
 
 The modification check for `.py` files reads indentation instead of running Python: a `def test*`
 at the top level or inside `class Test*` (with its decorators) up to the next statement at the same

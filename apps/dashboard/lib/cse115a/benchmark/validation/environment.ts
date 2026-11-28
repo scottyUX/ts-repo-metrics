@@ -10,7 +10,7 @@
 // Rules are in docs/CSE115A_BENCHMARK_VALIDATION.md, "Environment".
 
 import { posix } from "node:path";
-import { ciTestJob, installStepsFromJob, jobRunsSuite, nodeMajorFromJob, pipInstallStepsFromJob, serviceProvenance, servicesFromJob, type InstallStep, type Service } from "@/lib/cse115a/benchmark/validation/services";
+import { ciTestJob, databaseUrlFromJob, installStepsFromJob, jobHasServices, jobRunsSuite, nodeMajorFromJob, pipInstallStepsFromJob, serviceProvenance, servicesFromJob, type InstallStep, type Service } from "@/lib/cse115a/benchmark/validation/services";
 
 export type Runner = "vitest" | "node-test" | "jest" | "pytest";
 
@@ -34,6 +34,11 @@ export type Environment = {
   image: string;
   /** Python only: whether the repository's own manifests name pytest (the validator installs it either way). */
   pytestDeclared?: boolean;
+  /**
+   * Python only: Debian packages installed with apt-get before the install, set only when there are
+   * some (OPENCV_SYSTEM_PACKAGES for a package that names `opencv-python`); absent otherwise.
+   */
+  systemPackages?: string[];
   /** Database containers to start next to every run, from the repository's CI; [] (or unset) for none. */
   services?: Service[];
   /**
@@ -59,7 +64,8 @@ export type NodeSource = ".nvmrc" | ".node-version" | "engines.node" | "CI" | "d
  * Placeholder variables for every run. CI makes tools non-interactive. DATABASE_URL lets a Prisma
  * or Drizzle config file load (they throw when it is unset); nothing listens there, so a test that
  * really needs a database still fails, honestly. A row with a CI Postgres service gets the real
- * URL instead (see withServices).
+ * URL instead (see withServices), and a row whose CI test job sets its own DATABASE_URL gets that
+ * one (see withCi).
  */
 export const CONTAINER_ENV: Record<string, string> = {
   CI: "true",
@@ -413,7 +419,9 @@ export async function suiteGroups(probe: RepoProbe): Promise<SuiteGroup[] | Unsu
 /**
  * Applies what the CI job that runs the tests says. Its Postgres service, only when one of the
  * job's test steps runs this suite (jobRunsSuite): `services`, the real DATABASE_URL in place of
- * the placeholder, the service in the Dockerfile provenance. For JavaScript, its install steps
+ * the placeholder, the service in the Dockerfile provenance. When the job has no service container
+ * at all, the DATABASE_URL it sets for its tests (step, job or workflow `env`), when it is a plain
+ * value, replaces the placeholder the same way, for the same suites. For JavaScript, its install steps
  * (every directory it installs in, in order) and, when no repository file names a Node version, its
  * setup-node version. For a pip suite the job runs, its pip installs, then `pip install pytest`.
  * Without CI, `services: []`, `installSteps: []` (JavaScript) and nothing else changes.
@@ -443,6 +451,15 @@ export async function withCi(env: Environment, probe: RepoProbe): Promise<Enviro
     out.env = { ...env.env, DATABASE_URL: services[0].containerDatabaseUrl };
     out.dockerfile = out.dockerfile.replace(/^ENV DATABASE_URL=.*$/m, `ENV DATABASE_URL=${out.env.DATABASE_URL}`)
       .replace(/^WORKDIR \/work$/m, (line) => [line, ...serviceProvenance(services)].join("\n"));
+  } else {
+    // A job with no service containers at all: its own DATABASE_URL (a SQLite file, `sqlite:///:memory:`)
+    // replaces the placeholder, which would otherwise override it and send the code to a Postgres
+    // nobody runs. A job with a service the validator does not start (MySQL) keeps the placeholder.
+    const ciUrl = ci && runs && !jobHasServices(ci) ? databaseUrlFromJob(ci) : null;
+    if (ciUrl != null) {
+      out.env = { ...env.env, DATABASE_URL: ciUrl };
+      out.dockerfile = out.dockerfile.replace(/^ENV DATABASE_URL=.*$/m, `# DATABASE_URL from CI\nENV DATABASE_URL=${ciUrl}`);
+    }
   }
   return out;
 }
@@ -673,6 +690,19 @@ const PY_EXTRA_REQUIREMENTS = ["requirements-dev.txt", "requirements-test.txt", 
 export const DEFAULT_PYTHON = "3.12";
 /** Oldest Python the image is built from: pytest 8 needs 3.9, and `requires-python = ">=3.7"` templates are common. */
 export const MIN_PYTHON_MINOR = 9;
+/**
+ * What `import cv2` from `opencv-python` loads that python:*-bookworm lacks: libGL.so.1 (libgl1) and
+ * GLib (libglib2.0-0). The `-headless` builds need neither.
+ */
+export const OPENCV_SYSTEM_PACKAGES = ["libgl1", "libglib2.0-0"] as const;
+/** `opencv-python` as a requirement; not `opencv-python-headless` or any other name that starts the same. */
+const OPENCV_GUI = /(^|[^\w.-])opencv-python(?![\w-])/im;
+
+/** The apt-get line that installs `packages`, as the run and the Harbor Dockerfile run it. */
+export function aptInstallCommand(packages: readonly string[]): string {
+  return `apt-get update && apt-get install -y --no-install-recommends ${packages.join(" ")}`;
+}
+
 /** Written into /patches by the runner and loaded with `-p`; records `file::Class::test` → status. */
 export const PYTEST_REPORTER_FILE = "/patches/hecate_pytest_reporter.py";
 /** Where uv puts the project's environment: outside the mounted checkout, so every run starts clean. */
@@ -793,6 +823,9 @@ export async function detectPythonEnvironment(probe: RepoProbe): Promise<Environ
 
   const manifests = await Promise.all([...PY_MANIFESTS, ...PY_EXTRA_REQUIREMENTS].map((n) => read(joinPath(packageDir!, n))));
   const pytestDeclared = manifests.some((text) => text != null && /\bpytest\b/i.test(text));
+  // Comments are left out: a note saying not to install opencv-python is not a requirement.
+  const uncommented = (text: string) => text.split("\n").map((line) => line.replace(/#.*$/, "")).join("\n");
+  const systemPackages: string[] = manifests.some((text) => text != null && OPENCV_GUI.test(uncommented(text))) ? [...OPENCV_SYSTEM_PACKAGES] : [];
 
   // A package directory with an __init__.py is a Python package, and its code imports itself by its
   // own name (`from backend.models import Item`), as when the repository runs pytest from the folder
@@ -803,12 +836,31 @@ export async function detectPythonEnvironment(probe: RepoProbe): Promise<Environ
   const dockerfile = [
     `FROM ${image}`, "WORKDIR /work",
     ...Object.entries(env).map(([k, v]) => `ENV ${k}=${v}`),
+    ...(systemPackages.length ? [`RUN ${aptInstallCommand(systemPackages)}`] : []),
     `# cd ${installDir || "."} && ${installCommand}`,
     `# cd ${packageDir || "."}`,
     ...testSteps.map((s) => `# ${s.command}`),
   ].join("\n") + "\n";
 
-  return { supported: true, runners: ["pytest"], packageManager, packageDir, installDir, installCommand, testSteps, env, dockerfile, image, pytestDeclared };
+  return { supported: true, runners: ["pytest"], packageManager, packageDir, installDir, installCommand, testSteps, env, dockerfile, image, pytestDeclared, ...(systemPackages.length ? { systemPackages } : {}) };
+}
+
+/**
+ * The files that make the suite's package directory a package: `package.json` for JavaScript, the
+ * Python manifests for Python. [] for the repository root, which exists in every state.
+ */
+export function packageManifestPaths(env: Environment): string[] {
+  if (!env.packageDir) return [];
+  const names = env.runners.includes("pytest") ? PY_MANIFESTS : ["package.json"];
+  return names.map((name) => joinPath(env.packageDir, name));
+}
+
+/** Whether the suite's package exists in a tree: one of packageManifestPaths is there (always, for the root). */
+export async function packageExists(env: Environment, read: FileReader): Promise<boolean> {
+  const paths = packageManifestPaths(env);
+  if (!paths.length) return true;
+  for (const path of paths) if ((await read(path)) != null) return true;
+  return false;
 }
 
 async function anyExists(dir: string, names: readonly string[], exists: (dir: string, name: string) => Promise<boolean>): Promise<boolean> {

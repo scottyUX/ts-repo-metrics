@@ -10,8 +10,8 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { signals, type Signals } from "@/lib/cse115a/benchmark/validation/census";
-import { detectEnvironment, envLanguage, suiteLabel, type Environment, type Unsupported } from "@/lib/cse115a/benchmark/validation/environment";
-import { DockerSuiteRunner, type SuiteRunner } from "@/lib/cse115a/benchmark/validation/runner";
+import { detectEnvironment, envLanguage, packageExists, suiteLabel, type Environment, type Unsupported } from "@/lib/cse115a/benchmark/validation/environment";
+import { DockerSuiteRunner, type State, type SuiteRunner } from "@/lib/cse115a/benchmark/validation/runner";
 import { measureFixCoverage } from "@/lib/cse115a/benchmark/validation/coverageRun";
 import { unavailableCoverage, withFixCoverage, type FixCoverage } from "@/lib/cse115a/benchmark/validation/fixCoverage";
 import { untestedFiles } from "@/lib/cse115a/benchmark/validation/untestedFiles";
@@ -362,23 +362,33 @@ async function validateRowResult(options: ValidateRowOptions): Promise<Validatio
 
     const baseSources = new Map<string, string | null>();
     for (const file of testFiles) baseSources.set(file, await fileAt(repoDir, row.base_commit, file));
+    // A suite whose package the fix (or the test patch) creates has no tests in the states before it.
+    const suiteEnvs = env.suites?.length ? env.suites : [env];
+    const absentStates: State[][] = [];
+    for (const suite of suiteEnvs) absentStates.push((await packageExists(suite, (path) => fileAt(repoDir, row.base_commit, path))) ? [] : ["r0"]);
     const patched = await withPatchedWorktree(repoDir, row.base_commit, [row.test_patch], async (dir) => {
       const sources = new Map<string, string | null>();
       for (const file of testFiles) sources.set(file, await fileIn(dir, file));
+      for (const [i, suite] of suiteEnvs.entries()) if (!(await packageExists(suite, (path) => fileIn(dir, path)))) absentStates[i].push("r1");
       return sources;
     });
     const modified = modifiedAcrossFiles(testFiles, baseSources, patched);
 
     await mkdir(options.logDir, { recursive: true });
     const db = env.services?.length ? `, with ${env.services.map((s) => s.image).join(", ")} from CI` : "";
-    const installs = env.installSteps?.length ? `, installs in ${env.installSteps.map((s) => s.dir || ".").join(", ")} (from CI)` : "";
+    const installs = (env.installSteps?.length ? `, installs in ${env.installSteps.map((s) => s.dir || ".").join(", ")} (from CI)` : "")
+      + (env.systemPackages?.length ? `, apt-get ${env.systemPackages.join(" ")}` : "");
     if (env.suites && env.suites.length > 1) {
       log(`${env.suites.length} test suites, each run in its own container in every run: ${env.suites.map((s) => `${suiteLabel({ language: envLanguage(s), packageDir: s.packageDir })} (${s.packageManager} + ${s.runners.join("+")}, image ${s.image}${s.services?.length ? `, with ${s.services.map((sv) => sv.image).join(", ")} from CI` : ""})`).join("; ")}. Running three states, ${RUNS_PER_STATE} times each; logs in ${options.logDir}`);
     } else {
       log(`Environment: ${env.packageManager} + ${env.runners.join("+")} in ${env.packageDir || "."}, image ${env.image}${env.nodeSource && env.nodeSource !== "default" ? ` (from ${env.nodeSource})` : ""}${installs}${db}. Running three states, ${RUNS_PER_STATE} times each; logs in ${options.logDir}`);
     }
+    suiteEnvs.forEach((suite, i) => {
+      if (absentStates[i].length) log(`${suiteLabel({ language: envLanguage(suite), packageDir: suite.packageDir })}: the package does not exist in ${absentStates[i].join(", ")}, so those states have no tests for it`);
+    });
     const { runs, ...result } = await validateTask({
       row, repoDir, env, modified, runner: options.runner ?? new DockerSuiteRunner(options.logDir, options.cacheDir), timeoutSeconds: options.timeoutSeconds,
+      ...(absentStates.some((states) => states.length) ? { absentStates } : {}),
       // The R2 tree, checked out fresh (the container runs leave repoDir with installs and reports in it).
       withPostFixTree: (fn) => withPatchedWorktree(repoDir, row.base_commit, [row.test_patch, row.patch], (dir) => fn((path) => fileIn(dir, path))),
     });

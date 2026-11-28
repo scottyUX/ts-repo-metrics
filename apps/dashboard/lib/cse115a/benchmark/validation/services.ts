@@ -204,7 +204,26 @@ export function servicesFromWorkflows(files: WorkflowFile[], packageDir: string)
   return ci ? servicesFromJob(ci) : [];
 }
 
-export function servicesFromJob({ job, test, workflowEnv }: CiJob): Service[] {
+/**
+ * The DATABASE_URL the job's test step runs with, as CI sets it: the step's `env`, else the job's,
+ * else the workflow's, with `${{ env.NAME }}` resolved. Null when none sets it or the value still
+ * holds a GitHub expression (`${{ secrets.DB }}`), which the validator cannot know.
+ */
+export function databaseUrlFromJob({ job, test, workflowEnv }: CiJob): string | null {
+  const jobEnv = { ...workflowEnv, ...stringMap(job.env) };
+  const steps = Array.isArray(job.steps) ? (job.steps as Step[]) : [];
+  const ciUrl = stringMap(steps[test.index]?.env).DATABASE_URL ?? jobEnv.DATABASE_URL;
+  const resolved = ciUrl == null ? null : resolveEnv(ciUrl, jobEnv);
+  return resolved && !resolved.includes("${{") ? resolved : null;
+}
+
+/** Whether the job declares any service container (`services:`), whatever its image. */
+export function jobHasServices({ job }: CiJob): boolean {
+  return isObject(job.services) && Object.keys(job.services).length > 0;
+}
+
+export function servicesFromJob(ci: CiJob): Service[] {
+  const { job, test, workflowEnv } = ci;
   const entry = postgresEntry(job);
   if (!entry) return [];
   const [alias, svc] = entry;
@@ -213,14 +232,9 @@ export function servicesFromJob({ job, test, workflowEnv }: CiJob): Service[] {
 
   const jobEnv = { ...workflowEnv, ...stringMap(job.env) };
   const env = Object.fromEntries(Object.entries(stringMap(svc.env)).map(([k, v]) => [k, resolveEnv(v, jobEnv)]));
-  const steps = Array.isArray(job.steps) ? (job.steps as Step[]) : [];
-  const stepEnv = stringMap(steps[test.index]?.env);
-  const ciUrl = stepEnv.DATABASE_URL ?? jobEnv.DATABASE_URL;
-  const resolved = ciUrl == null ? null : resolveEnv(ciUrl, jobEnv);
   const user = env.POSTGRES_USER ?? "postgres";
-  const databaseUrl = resolved && !resolved.includes("${{")
-    ? resolved
-    : `postgresql://${user}:${env.POSTGRES_PASSWORD ?? ""}@localhost:5432/${env.POSTGRES_DB ?? user}`;
+  const databaseUrl = databaseUrlFromJob(ci)
+    ?? `postgresql://${user}:${env.POSTGRES_PASSWORD ?? ""}@localhost:5432/${env.POSTGRES_DB ?? user}`;
   return [{
     name: "postgres",
     alias,
