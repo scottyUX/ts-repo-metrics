@@ -316,6 +316,7 @@ export function suitePlan(input: Pick<ValidateInput, "row" | "repoDir" | "timeou
     image: env.image,
     timeoutSeconds: input.timeoutSeconds,
     services: env.services ?? [],
+    ...(env.systemPackages?.length ? { systemPackages: [...env.systemPackages] } : {}),
   };
   const installs = installPlan(env);
   const nodeSource = nodeSourceLabel(env);

@@ -13,7 +13,7 @@
 // task.toml keys follow the Harbor task configuration page; check them against the current docs
 // before publishing a dataset.
 
-import { CONTAINER_ENV, installPlan, PYTEST_REPORTER_FILE, type Environment, type NodeSource, type Runner, type TestStep } from "@/lib/cse115a/benchmark/validation/environment";
+import { aptInstallCommand, CONTAINER_ENV, installPlan, PYTEST_REPORTER_FILE, type Environment, type NodeSource, type Runner, type TestStep } from "@/lib/cse115a/benchmark/validation/environment";
 import { NODE_TEST_REPORTER_SOURCE } from "@/lib/cse115a/benchmark/validation/nodeTestReporter";
 import { PYTEST_REPORTER_MODULE, PYTEST_REPORTER_SOURCE } from "@/lib/cse115a/benchmark/validation/pytestReporter";
 import type { TaskRow, ValidationResult } from "@/lib/cse115a/benchmark/validation/validateTask";
@@ -36,6 +36,8 @@ export type HarborEnv = {
   test_steps: TestStep[];
   /** Container variables on top of CONTAINER_ENV. */
   env: Record<string, string>;
+  /** Debian packages the image installs with apt-get before the installs; absent when none. */
+  system_packages?: string[];
   /**
    * Database containers the runs had. A single Postgres one becomes the task's sidecar
    * (environment/docker-compose.yaml); see HarborService.
@@ -168,6 +170,7 @@ function suiteRecipe(env: Environment, imageDigest?: string | null): HarborEnv {
     install_steps: installPlan(env).map((step) => ({ cwd: step.cwd, command: step.command })),
     test_steps: env.testSteps.map((step) => ({ ...step })),
     env: { ...env.env },
+    ...(env.systemPackages?.length ? { system_packages: [...env.systemPackages] } : {}),
     services: (env.services ?? []).map((s) => ({ name: s.name, image: s.image, alias: s.alias, env: { ...s.env }, schema_command: s.schemaCommand })),
     node_source: env.nodeSource ?? null,
   };
@@ -318,6 +321,7 @@ export function buildHarborTask(input: HarborInput): Map<string, string> {
     `FROM ${env.image}`,
     ...envLines,
     "WORKDIR /app",
+    ...(env.system_packages?.length ? [`RUN ${aptInstallCommand(env.system_packages)} && rm -rf /var/lib/apt/lists/*`] : []),
     ...checkout,
     // The checkout holds only what the base commit reaches (the fix is never in it), but the history
     // before base is still a hint channel: commit messages, author names, the remote's branch names.

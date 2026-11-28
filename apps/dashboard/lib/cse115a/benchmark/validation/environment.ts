@@ -34,6 +34,11 @@ export type Environment = {
   image: string;
   /** Python only: whether the repository's own manifests name pytest (the validator installs it either way). */
   pytestDeclared?: boolean;
+  /**
+   * Python only: Debian packages installed with apt-get before the install, set only when there are
+   * some (OPENCV_SYSTEM_PACKAGES for a package that names `opencv-python`); absent otherwise.
+   */
+  systemPackages?: string[];
   /** Database containers to start next to every run, from the repository's CI; [] (or unset) for none. */
   services?: Service[];
   /**
@@ -685,6 +690,19 @@ const PY_EXTRA_REQUIREMENTS = ["requirements-dev.txt", "requirements-test.txt", 
 export const DEFAULT_PYTHON = "3.12";
 /** Oldest Python the image is built from: pytest 8 needs 3.9, and `requires-python = ">=3.7"` templates are common. */
 export const MIN_PYTHON_MINOR = 9;
+/**
+ * What `import cv2` from `opencv-python` loads that python:*-bookworm lacks: libGL.so.1 (libgl1) and
+ * GLib (libglib2.0-0). The `-headless` builds need neither.
+ */
+export const OPENCV_SYSTEM_PACKAGES = ["libgl1", "libglib2.0-0"] as const;
+/** `opencv-python` as a requirement; not `opencv-python-headless` or any other name that starts the same. */
+const OPENCV_GUI = /(^|[^\w.-])opencv-python(?![\w-])/im;
+
+/** The apt-get line that installs `packages`, as the run and the Harbor Dockerfile run it. */
+export function aptInstallCommand(packages: readonly string[]): string {
+  return `apt-get update && apt-get install -y --no-install-recommends ${packages.join(" ")}`;
+}
+
 /** Written into /patches by the runner and loaded with `-p`; records `file::Class::test` → status. */
 export const PYTEST_REPORTER_FILE = "/patches/hecate_pytest_reporter.py";
 /** Where uv puts the project's environment: outside the mounted checkout, so every run starts clean. */
@@ -805,6 +823,9 @@ export async function detectPythonEnvironment(probe: RepoProbe): Promise<Environ
 
   const manifests = await Promise.all([...PY_MANIFESTS, ...PY_EXTRA_REQUIREMENTS].map((n) => read(joinPath(packageDir!, n))));
   const pytestDeclared = manifests.some((text) => text != null && /\bpytest\b/i.test(text));
+  // Comments are left out: a note saying not to install opencv-python is not a requirement.
+  const uncommented = (text: string) => text.split("\n").map((line) => line.replace(/#.*$/, "")).join("\n");
+  const systemPackages: string[] = manifests.some((text) => text != null && OPENCV_GUI.test(uncommented(text))) ? [...OPENCV_SYSTEM_PACKAGES] : [];
 
   // A package directory with an __init__.py is a Python package, and its code imports itself by its
   // own name (`from backend.models import Item`), as when the repository runs pytest from the folder
@@ -815,12 +836,13 @@ export async function detectPythonEnvironment(probe: RepoProbe): Promise<Environ
   const dockerfile = [
     `FROM ${image}`, "WORKDIR /work",
     ...Object.entries(env).map(([k, v]) => `ENV ${k}=${v}`),
+    ...(systemPackages.length ? [`RUN ${aptInstallCommand(systemPackages)}`] : []),
     `# cd ${installDir || "."} && ${installCommand}`,
     `# cd ${packageDir || "."}`,
     ...testSteps.map((s) => `# ${s.command}`),
   ].join("\n") + "\n";
 
-  return { supported: true, runners: ["pytest"], packageManager, packageDir, installDir, installCommand, testSteps, env, dockerfile, image, pytestDeclared };
+  return { supported: true, runners: ["pytest"], packageManager, packageDir, installDir, installCommand, testSteps, env, dockerfile, image, pytestDeclared, ...(systemPackages.length ? { systemPackages } : {}) };
 }
 
 async function anyExists(dir: string, names: readonly string[], exists: (dir: string, name: string) => Promise<boolean>): Promise<boolean> {

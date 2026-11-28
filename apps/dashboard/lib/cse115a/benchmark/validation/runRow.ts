@@ -371,7 +371,8 @@ async function validateRowResult(options: ValidateRowOptions): Promise<Validatio
 
     await mkdir(options.logDir, { recursive: true });
     const db = env.services?.length ? `, with ${env.services.map((s) => s.image).join(", ")} from CI` : "";
-    const installs = env.installSteps?.length ? `, installs in ${env.installSteps.map((s) => s.dir || ".").join(", ")} (from CI)` : "";
+    const installs = (env.installSteps?.length ? `, installs in ${env.installSteps.map((s) => s.dir || ".").join(", ")} (from CI)` : "")
+      + (env.systemPackages?.length ? `, apt-get ${env.systemPackages.join(" ")}` : "");
     if (env.suites && env.suites.length > 1) {
       log(`${env.suites.length} test suites, each run in its own container in every run: ${env.suites.map((s) => `${suiteLabel({ language: envLanguage(s), packageDir: s.packageDir })} (${s.packageManager} + ${s.runners.join("+")}, image ${s.image}${s.services?.length ? `, with ${s.services.map((sv) => sv.image).join(", ")} from CI` : ""})`).join("; ")}. Running three states, ${RUNS_PER_STATE} times each; logs in ${options.logDir}`);
     } else {

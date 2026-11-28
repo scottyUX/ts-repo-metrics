@@ -413,6 +413,16 @@ has no Alembic. Nothing installed lands in the mounted checkout, and
 `PYTHONDONTWRITEBYTECODE` keeps `.pyc` files out of it. pip, uv and Poetry downloads share the
 batch's cache folder like npm's.
 
+One system library rule (#462): when a Python manifest of the package (the four above, or one of
+the extra requirement files), comments left out, names `opencv-python`, the run first does
+`apt-get update && apt-get install -y --no-install-recommends libgl1 libglib2.0-0`, inside its own
+install guard (a failure is `env_error`), after the patches and before the Python install. Without
+them `import cv2` stops with `libGL.so.1: cannot open shared object file` and every file that
+imports it never loads. `opencv-python-headless` and other names that only start the same get
+nothing. The packages are in the Dockerfile provenance, `eval_script`, the "Environment:" log line
+and the Harbor recipe (`system_packages`, absent when none), whose Dockerfile installs them before
+the checkout. There is no wider list of system packages.
+
 pytest runs from the package directory. When that directory is not the root and has an
 `__init__.py`, it is itself a Python package whose code imports itself by its own name
 (`from backend.models import Item`), as when the repository runs `pytest backend/tests` from the
