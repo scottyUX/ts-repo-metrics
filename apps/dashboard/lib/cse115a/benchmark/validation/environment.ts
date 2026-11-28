@@ -10,7 +10,7 @@
 // Rules are in docs/CSE115A_BENCHMARK_VALIDATION.md, "Environment".
 
 import { posix } from "node:path";
-import { ciTestJob, installStepsFromJob, jobRunsSuite, nodeMajorFromJob, pipInstallStepsFromJob, serviceProvenance, servicesFromJob, type InstallStep, type Service } from "@/lib/cse115a/benchmark/validation/services";
+import { ciTestJob, databaseUrlFromJob, installStepsFromJob, jobHasServices, jobRunsSuite, nodeMajorFromJob, pipInstallStepsFromJob, serviceProvenance, servicesFromJob, type InstallStep, type Service } from "@/lib/cse115a/benchmark/validation/services";
 
 export type Runner = "vitest" | "node-test" | "jest" | "pytest";
 
@@ -59,7 +59,8 @@ export type NodeSource = ".nvmrc" | ".node-version" | "engines.node" | "CI" | "d
  * Placeholder variables for every run. CI makes tools non-interactive. DATABASE_URL lets a Prisma
  * or Drizzle config file load (they throw when it is unset); nothing listens there, so a test that
  * really needs a database still fails, honestly. A row with a CI Postgres service gets the real
- * URL instead (see withServices).
+ * URL instead (see withServices), and a row whose CI test job sets its own DATABASE_URL gets that
+ * one (see withCi).
  */
 export const CONTAINER_ENV: Record<string, string> = {
   CI: "true",
@@ -413,7 +414,9 @@ export async function suiteGroups(probe: RepoProbe): Promise<SuiteGroup[] | Unsu
 /**
  * Applies what the CI job that runs the tests says. Its Postgres service, only when one of the
  * job's test steps runs this suite (jobRunsSuite): `services`, the real DATABASE_URL in place of
- * the placeholder, the service in the Dockerfile provenance. For JavaScript, its install steps
+ * the placeholder, the service in the Dockerfile provenance. When the job has no service container
+ * at all, the DATABASE_URL it sets for its tests (step, job or workflow `env`), when it is a plain
+ * value, replaces the placeholder the same way, for the same suites. For JavaScript, its install steps
  * (every directory it installs in, in order) and, when no repository file names a Node version, its
  * setup-node version. For a pip suite the job runs, its pip installs, then `pip install pytest`.
  * Without CI, `services: []`, `installSteps: []` (JavaScript) and nothing else changes.
@@ -443,6 +446,15 @@ export async function withCi(env: Environment, probe: RepoProbe): Promise<Enviro
     out.env = { ...env.env, DATABASE_URL: services[0].containerDatabaseUrl };
     out.dockerfile = out.dockerfile.replace(/^ENV DATABASE_URL=.*$/m, `ENV DATABASE_URL=${out.env.DATABASE_URL}`)
       .replace(/^WORKDIR \/work$/m, (line) => [line, ...serviceProvenance(services)].join("\n"));
+  } else {
+    // A job with no service containers at all: its own DATABASE_URL (a SQLite file, `sqlite:///:memory:`)
+    // replaces the placeholder, which would otherwise override it and send the code to a Postgres
+    // nobody runs. A job with a service the validator does not start (MySQL) keeps the placeholder.
+    const ciUrl = ci && runs && !jobHasServices(ci) ? databaseUrlFromJob(ci) : null;
+    if (ciUrl != null) {
+      out.env = { ...env.env, DATABASE_URL: ciUrl };
+      out.dockerfile = out.dockerfile.replace(/^ENV DATABASE_URL=.*$/m, `# DATABASE_URL from CI\nENV DATABASE_URL=${ciUrl}`);
+    }
   }
   return out;
 }

@@ -470,7 +470,14 @@ containers and the network are removed after every try, including a timeout and 
 and the database's log is appended to the run log when a run fails. The service (image, env,
 URL, schema command) is recorded in the result's `services` and as comment lines at the top of
 `eval_script`. A repository with no Postgres service in CI runs exactly as before, with the
-placeholder `DATABASE_URL`.
+placeholder `DATABASE_URL`, with one exception (#462): when the job that runs the suite has no
+`services:` at all and sets `DATABASE_URL` for its tests (the test step's `env`, else the job's,
+else the workflow's, `${{ env.X }}` resolved), that value replaces the placeholder in the run, the
+Dockerfile provenance and the Harbor recipe. Such a URL is the repository's own test database (a
+SQLite file, `sqlite:///:memory:`); the placeholder would override it, since the code's settings
+default and dotenv both give way to a variable that is already set, and send the tests to a
+Postgres nobody runs. A value that is still an expression (`${{ secrets.DB }}`), and a job with a
+service the validator does not start (MySQL), keep the placeholder.
 
 The modification check for `.py` files reads indentation instead of running Python: a `def test*`
 at the top level or inside `class Test*` (with its decorators) up to the next statement at the same
