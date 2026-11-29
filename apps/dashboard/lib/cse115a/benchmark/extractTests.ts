@@ -72,13 +72,23 @@ export function extractPyTests(path: string, fileText: string): string[] {
   return ids;
 }
 
-/** Test IDs added by a diff, in file order, without duplicates. Deleted files contribute nothing. */
+/**
+ * Test IDs added by a diff, in file order, without duplicates. Deleted files contribute nothing. A row built from
+ * several PRs (#466) can hold one file more than once: a later deletion of the file drops what the earlier diffs of it
+ * added, and a later diff adds to them.
+ */
 export function extractAddedTests(diff: string): string[] {
-  const ids: string[] = [];
+  const byFile = new Map<string, string[]>();
   for (const file of parseDiffFiles(diff)) {
-    if (!isTestPath(file.path) || /^\+\+\+ \/dev\/null$/m.test(file.text)) continue;
+    if (!isTestPath(file.path)) continue;
+    if (/^\+\+\+ \/dev\/null$/m.test(file.text)) {
+      if (byFile.has(file.path)) byFile.set(file.path, []);
+      continue;
+    }
+    const ids = byFile.get(file.path) ?? [];
     if (/\.py$/i.test(file.path)) ids.push(...extractPyTests(file.path, file.text));
     else if (/\.[cm]?[jt]sx?$/i.test(file.path)) ids.push(...extractJsTests(file.path, file.text));
+    byFile.set(file.path, ids);
   }
-  return [...new Set(ids)];
+  return [...new Set([...byFile.values()].flat())];
 }

@@ -492,13 +492,17 @@ describe("6. Tests pass (part 5)", () => {
 });
 
 describe("7. the benchmark row (part 6)", () => {
-  it("is built from the main PR only; the flag is set with extra PRs and not without", () => {
+  it("#466: is built from the main PR and its extra PRs; the flag is set with extra PRs and not without", () => {
     const plain = buildInstance(savedTask(), 3, null);
     const withExtras = buildInstance(savedTask({ extraCodePrs: [extraOf(12), extraOf(14)] }), 3, null);
-    expect(withExtras.instance).toEqual(plain.instance);
-    expect(withExtras.flags).toEqual([...plain.flags, EXTRA_CODE_PRS_FLAG]);
+    expect(withExtras.instance).toEqual({
+      ...plain.instance,
+      patch: plain.instance.patch + defaultPrs().find((item) => item.number === 12)!.diff,
+      test_patch: defaultPrs().find((item) => item.number === 14)!.diff,
+      FAIL_TO_PASS: ["src/__tests__/apple.test.ts::picks"],
+    });
+    expect(withExtras.flags).toEqual([...plain.flags.filter((flag) => flag !== "no_test_patch"), EXTRA_CODE_PRS_FLAG]);
     expect(plain.flags).not.toContain(EXTRA_CODE_PRS_FLAG);
-    expect(JSON.stringify(withExtras.instance)).not.toContain("basket");
   });
 
   it("records each extra PR's number, merge, base and head commit with the row's provenance (the source's snapshot), in merge order, without diff text", () => {
