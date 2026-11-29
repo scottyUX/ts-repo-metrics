@@ -5,12 +5,12 @@ import { describe, expect, it } from "vitest";
 import type { BenchmarkInstance } from "@/lib/cse115a/benchmark/buildInstance";
 import { harborExport } from "@/lib/cse115a/benchmark/exportHarbor";
 import { exportJsonl, toJsonlRecord } from "@/lib/cse115a/benchmark/exportJsonl";
-import { rejectedWithoutRun, writebackSql } from "@/lib/cse115a/benchmark/validation/batch";
+import { rejectedWithoutRun, summarize, writebackSql } from "@/lib/cse115a/benchmark/validation/batch";
 import type { FixCoverage } from "@/lib/cse115a/benchmark/validation/fixCoverage";
 import type { HarborEnv } from "@/lib/cse115a/benchmark/validation/harbor";
 import type { TaskRow, ValidationResult } from "@/lib/cse115a/benchmark/validation/validateTask";
 import {
-  applyWriteback, detailNote, guardedWriteback, VALIDATION_DETAIL_MIGRATION, validationDetail, writebackPlan,
+  applyWriteback, detailNote, guardedWriteback, resultSeconds, VALIDATION_DETAIL_MIGRATION, validationDetail, writebackPlan,
   type ColumnProbeClient, type ValidationDetail, type WritebackClient,
 } from "@/lib/cse115a/benchmark/validation/writeback";
 import { planBenchmarkSave, type StoredSource } from "@/lib/cse115a/jobs/benchmarkSave";
@@ -76,7 +76,8 @@ describe("validation_detail write-back", () => {
       untested_files_source: "coverage",
       repo_source: "snapshot",
       snapshot_bundle: "snapshots/v-1.bundle",
-      counts: { absent_to_pass: 2, flaky: 1, proof_outside_test_patch: 1 },
+      counts: { absent_to_pass: 2, flaky: 1, proof_outside_test_patch: 1, removed_by_test_patch: 0 },
+      seconds: 0,
       validated_at: "2026-11-14T02:50:00.000Z",
       validator_commit: "d7ff752",
     };
@@ -105,9 +106,31 @@ describe("validation_detail write-back", () => {
     expect("validator_commit" in detail).toBe(false);
     expect(detail).toEqual({
       untested_files: [], untested_files_source: null, repo_source: "github", snapshot_bundle: null,
-      counts: { absent_to_pass: 2, flaky: 1, proof_outside_test_patch: 1 }, validated_at: null,
+      counts: { absent_to_pass: 2, flaky: 1, proof_outside_test_patch: 1, removed_by_test_patch: 0 }, seconds: 0, validated_at: null,
     });
     expect(detailNote(detail)).toBe("detail: no coverage");
+  });
+
+  it("2c. a coverage run that could not measure the task reads coverage unavailable, not 0/N files, 0/0 lines (#468)", () => {
+    const detail = validationDetail({ ...validated, fix_coverage: { ...coverage, status: "unavailable", reason: "no report", files: [], files_run: 0, lines_covered: 0, lines_executable: 0 } })!;
+    expect(detailNote(detail)).toBe("detail: coverage unavailable");
+    // The stored data is unchanged: the run is still written whole.
+    expect(detail.fix_coverage?.files_changed).toBe(1);
+  });
+
+  it("2b. the run time is the batch summary's seconds, and the tests the test patch removed are counted (#468)", () => {
+    const timed: ValidationResult = { ...validated, timings: { r0: 61_400, r1: 30_000, r2: 33_900 }, removed_by_test_patch: ["a::old", "a::renamed"] };
+    const detail = validationDetail(timed)!;
+    expect(detail.seconds).toBe(125);
+    expect(detail.seconds).toBe(summarize([timed]).rows[0]!.seconds);
+    expect(resultSeconds({ timings: { r0: 499 } })).toBe(0);
+    expect(detail.counts).toEqual({ absent_to_pass: 2, flaky: 1, proof_outside_test_patch: 1, removed_by_test_patch: 2 });
+    // A result written before #458 has no removed_by_test_patch: 0, as the field's absence means none were removed.
+    const older: ValidationResult = { ...timed };
+    delete older.removed_by_test_patch;
+    expect(validationDetail(older)!.counts.removed_by_test_patch).toBe(0);
+    // A rejected result still writes no detail at all.
+    expect(validationDetail({ ...timed, validation_status: "rejected", reason: "regressions" })).toBeNull();
   });
 
   it("3. rejected and env_error rows carry no validation_detail", async () => {

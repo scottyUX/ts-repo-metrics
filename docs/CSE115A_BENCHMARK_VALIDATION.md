@@ -652,11 +652,13 @@ file and never recomputed (`validationDetail` in `validation/writeback.ts`):
 | `untested_files_source` | `coverage`, `imports` or `mixed`; null when the coverage run was not requested |
 | `repo_source` | `github` or `snapshot`; null for a result written before the field existed |
 | `snapshot_bundle` | the bundle path; null when the row had none |
-| `counts` | `absent_to_pass`, `flaky`, `proof_outside_test_patch`: the lengths of those lists |
+| `counts` | `absent_to_pass`, `flaky`, `proof_outside_test_patch`: the lengths of those lists; since #468 also `removed_by_test_patch` (0 when the result has none) |
+| `seconds` | since #468: the total run time in whole seconds, every entry of `timings` added up and rounded (`resultSeconds`, the batch summary's "seconds" column) |
 | `validated_at` | the result's own `validated_at`; null when the result does not record one (no batch writes it yet) |
 | `validator_commit` | only when the result records one (no batch writes it yet) |
 
-Both `writebackValidation.ts` and `writeback.sql` write it with the row's task update; rejected and
+A detail written before #468 has neither `seconds` nor `counts.removed_by_test_patch`; the Benchmark page
+reads both as not recorded. Both `writebackValidation.ts` and `writeback.sql` write it with the row's task update; rejected and
 `env_error` rows leave it alone. `writebackValidation.ts` checks the column exists before writing
 anything and stops with "apply migration
 `supabase/migrations/20261114000000_cse115a_benchmark_validation_detail.sql` first" if not; its

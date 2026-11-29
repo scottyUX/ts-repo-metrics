@@ -442,11 +442,14 @@ SUPABASE_URL=... SUPABASE_SERVICE_ROLE_KEY=... \
   totals (see Research consent below), JSONL download, the repo copies (each
   task stored, queued, running or failed; "Save missing repo copies" and
   per-task "Retry" queue copy jobs when `CSE115A_REPO_COPIES=on`), and the
-  task table (#444, #445; below). The tiles count every captured task, older
-  attempts included; the summary box and the table count current attempts only,
-  and a line under the tiles says so.
+  task table (#444, #445; below). Since #468 the tiles count current attempts
+  only, as the summary box and the table do, for everyone (the box follows the
+  People filter): Captured tasks (source rows), Unique instances (distinct
+  instance ids among them), Consented, Candidate, Validated, Rejected, and
+  Validated and consented (the box's foot line's number, in place of the old
+  Flagged tile). The line that explained the difference is gone.
 
-### The Benchmark page's task table (#444, #445, #449, #452, #454)
+### The Benchmark page's task table (#444, #445, #449, #452, #454, #468)
 
 A "Validation results" box and a table of every current task (one row per
 benchmark source whose submission has `superseded_at is null`, every
@@ -492,7 +495,10 @@ counting Yes only. (#452's "Who can fix it" column is gone.)
 
 Columns (#452 order): Sprint (the assignment number; only this table says
 "Sprint", the Submissions page keeps "Assignment"), Team (one line), Who (with a
-"Staff" tag for an email in `cse_course_roles`), Consent, Task, Status, Coverage
+"Staff" tag for an email in `cse_course_roles`), Consent, Task, Task file (#468,
+below), Status, Cause
+(#468, below), Run time (#468: `validation_detail.seconds` as "2 min 5 s", sorts as
+a number, "Not recorded" last when absent), Coverage
 (`validation_detail.fix_coverage`; its help says the numbers are
 experimental; "Coverage (experimental)" until #454), Final grade (display only;
 hovering or focusing it shows the six rubric boxes' points), Score, Gold check
@@ -509,6 +515,13 @@ downloads.
   other row the box's label. The Status filter lists the box's results with
   their counts, and the Status help lists each result's sentence and what the
   two prefixes mean (`statusHelpLines`).
+- **Flaky and removed tests** (#468): no column of their own, since the table
+  was already wider than the page at 1280 pixels. Under a Validated status the
+  line reads "2 proving tests · 1 flaky · 3 removed by the test patch", each
+  part only when over 0 (`validation_detail.counts.flaky` and
+  `counts.removed_by_test_patch`); the Status help says what both mean. The
+  opened row's Tests and criteria says "The test patch removed N tests that
+  passed before. They are not counted as broken." when N is over 0.
 - **Consent** (#449, three values since #452): "Yes" when the student's consent
   counts by the downloads' rule, `countsAsConsent` in `lib/cse115a/consent.ts`
   (a yes to the current, approved wording); "No" for a no to the current
@@ -540,7 +553,13 @@ detail, and a "Changed by staff" block read from the snapshot.
 code file with "run by the proving tests", "not run", "not measured" or "no
 runnable changed lines", its "N of M changed lines" where the run holds them,
 and the run's own totals. Without a stored run it says "Not measured yet."; a
-run that measured no executable lines says so. A line at the foot says which
+run that measured no executable lines says so. A run that could not measure
+the task (`unavailable`, #468) reads "Not measured" in the Coverage cell, sorts
+with the rows that have no value, and the opened row gives the run's reason. Its
+untested files are shown only when the import check found them
+(`untested_files_source` is `imports`), as "N untested files, from the import
+check", with a note under the opened row's list; the write-back line says
+"detail: coverage unavailable" in place of "0/N files, 0/0 lines". A line at the foot says which
 acceptance criteria each test checks is not shown yet. Nothing is computed on
 the page.
 
@@ -553,6 +572,46 @@ rationales, quotes or notes. `GET .../courses/<slug>/benchmark/tasks/<source
 id>` returns one task for the opened row, with its grade by box, the four
 scores and the stored coverage run's files and totals; it reads the stored
 report to score it and never sends the report.
+
+**Task file** (#468): "412 words · 6 criteria · 4 specs", sorted by words,
+longest first; the opened row shows the same line beside the Spec heading. Its
+help: "How long the task file is. A look-here number, not a quality score." The
+list route reads the four stored sections of the snapshot's task file
+(`spec.description`, `specs`, `requirements`, `acceptanceCriteria`) on the server
+and sends three numbers, never the text (`taskFileCounts` in `taskTable.ts`).
+Words: whitespace-separated pieces holding a letter or digit, over all four
+sections. Criteria and specs, by one rule (`sectionItems`): a top-level list
+item ("-", "*", "+", "1." or "1)" at the left margin, at most one space in; a
+checkbox item counts) is one, and a table body row (after a header row and its
+"---" row) is one; nested items, the header row and anything in a code fence do
+not count. A section with text but no item reads "criteria in prose" or "specs
+in prose"; a task with no stored sections reads "Not recorded".
+
+**Cause** (#468). A task that is not validated can carry a cause staff found,
+one of six (`CAUSES` in `lib/cse115a/benchmark/taskTable.ts`, next to
+`RESULTS`, each with its label and what it would take): tested by hand, pushed
+with no pull request, code from an earlier sprint, tests need files in none of
+the task's PRs, waiting on the student, other. It is set in the opened row (a
+select with "Not set" and the six causes, a one-line note of at most 200
+characters, Save; under it what it would take, the note, and "Set by {who} on
+{date}.") through `POST .../benchmark/tasks/<source id>/cause` with
+`{ cause: <key> | null, note }` (`lib/cse115a/benchmark/staffCause.ts`). Only a
+task of this course that is not validated (404, 409); an unknown key or a long
+note is a 400. "Not set" clears all four columns. It writes
+`cse_benchmark_task_sources.staff_cause`, `staff_cause_note`, `staff_cause_by`
+and `staff_cause_at` (migration `20261129000000_cse115a_benchmark_staff_cause.sql`)
+and nothing else: not the status, a flag, the benchmark row, `updated_at` or a
+grade, and neither download reads them. A validated row shows no control and
+no cause, even when one is still stored from before it was validated. The cause
+belongs to that attempt's source row, so a new attempt starts with none. The
+table has a Cause column after Status (the label or empty; sorts in the list's
+order, none last) and a Cause filter (Any, Not set, each cause; "Not set" is a
+row that is not validated and has no cause, the rows still to look at). In the
+box, a line with at least one cause shows the split under its count: "5 tested
+by hand, 2 with no pull request, 1 not set". The list sends the key only; the
+note, who and when are in the opened row only. Before the migration is applied
+(`causeColumnsReady`, one select of the four columns, finds an error naming
+them), the page loads as before: no Cause column, filter, split or control.
 
 ### Re-capturing old diffs (#418)
 

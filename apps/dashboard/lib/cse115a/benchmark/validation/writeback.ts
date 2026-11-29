@@ -94,13 +94,27 @@ export type ValidationDetail = {
   repo_source: "github" | "snapshot" | null;
   /** The batch's snapshot bundle path for the row; null when it had none. */
   snapshot_bundle: string | null;
-  /** How many ABSENT_TO_PASS, flaky, and proof-outside-the-test-patch tests the result lists. */
-  counts: { absent_to_pass: number; flaky: number; proof_outside_test_patch: number };
+  /**
+   * How many ABSENT_TO_PASS, flaky, and proof-outside-the-test-patch tests the result lists. Since #468 also how many
+   * tests the test patch removed (`removed_by_test_patch`, 0 when the result has none); absent on a detail written
+   * before #468, which readers treat as not recorded.
+   */
+  counts: { absent_to_pass: number; flaky: number; proof_outside_test_patch: number; removed_by_test_patch?: number };
+  /**
+   * The task's total run time in whole seconds (resultSeconds: every run's time added up, as the batch summary's
+   * "seconds" column). Since #468; absent on a detail written before it, which readers treat as not recorded.
+   */
+  seconds?: number;
   /** The result's own time (`validated_at`); null when the result file does not record one. */
   validated_at: string | null;
   /** The validator's commit, only when the result records one. */
   validator_commit?: string;
 };
+
+/** A result's total run time in whole seconds: every run's time added up and rounded, the batch summary's "seconds" column. */
+export function resultSeconds(r: Pick<ValidationResult, "timings">): number {
+  return Math.round(Object.values(r.timings ?? {}).reduce((a, b) => a + b, 0) / 1000);
+}
 
 /** The detail a validated result writes; null for any other result. */
 export function validationDetail(r: ValidationResult): ValidationDetail | null {
@@ -111,16 +125,26 @@ export function validationDetail(r: ValidationResult): ValidationDetail | null {
     untested_files_source: r.untested_files_source ?? null,
     repo_source: r.repo_source ?? null,
     snapshot_bundle: r.snapshot_bundle ?? null,
-    counts: { absent_to_pass: r.ABSENT_TO_PASS.length, flaky: r.flaky.length, proof_outside_test_patch: (r.proof_outside_test_patch ?? []).length },
+    counts: {
+      absent_to_pass: r.ABSENT_TO_PASS.length, flaky: r.flaky.length, proof_outside_test_patch: (r.proof_outside_test_patch ?? []).length,
+      removed_by_test_patch: (r.removed_by_test_patch ?? []).length,
+    },
+    seconds: resultSeconds(r),
     validated_at: r.validated_at ?? null,
     ...(r.validator_commit ? { validator_commit: r.validator_commit } : {}),
   };
 }
 
-/** `detail: N/M files, N/M lines` (files run of files changed, lines covered of lines executable), or `detail: no coverage`. */
+/**
+ * `detail: N/M files, N/M lines` (files run of files changed, lines covered of lines executable), `detail: coverage
+ * unavailable` for a coverage run that could not measure the task (its zeros are not a measurement, #468), or
+ * `detail: no coverage`.
+ */
 export function detailNote(detail: ValidationDetail): string {
   const c = detail.fix_coverage;
-  return c ? `detail: ${c.files_run}/${c.files_changed} files, ${c.lines_covered}/${c.lines_executable} lines` : "detail: no coverage";
+  if (!c) return "detail: no coverage";
+  if (c.status === "unavailable") return "detail: coverage unavailable";
+  return `detail: ${c.files_run}/${c.files_changed} files, ${c.lines_covered}/${c.lines_executable} lines`;
 }
 
 export type TaskUpdate = {
