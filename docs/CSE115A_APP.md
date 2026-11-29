@@ -493,7 +493,8 @@ counting Yes only. (#452's "Who can fix it" column is gone.)
 Columns (#452 order): Sprint (the assignment number; only this table says
 "Sprint", the Submissions page keeps "Assignment"), Team (one line), Who (with a
 "Staff" tag for an email in `cse_course_roles`), Consent, Task, Status, Cause
-(#468, below), Coverage
+(#468, below), Run time (#468: `validation_detail.seconds` as "2 min 5 s", sorts as
+a number, "Not recorded" last when absent), Coverage
 (`validation_detail.fix_coverage`; its help says the numbers are
 experimental; "Coverage (experimental)" until #454), Final grade (display only;
 hovering or focusing it shows the six rubric boxes' points), Score, Gold check
@@ -510,6 +511,13 @@ downloads.
   other row the box's label. The Status filter lists the box's results with
   their counts, and the Status help lists each result's sentence and what the
   two prefixes mean (`statusHelpLines`).
+- **Flaky and removed tests** (#468): no column of their own, since the table
+  was already wider than the page at 1280 pixels. Under a Validated status the
+  line reads "2 proving tests · 1 flaky · 3 removed by the test patch", each
+  part only when over 0 (`validation_detail.counts.flaky` and
+  `counts.removed_by_test_patch`); the Status help says what both mean. The
+  opened row's Tests and criteria says "The test patch removed N tests that
+  passed before. They are not counted as broken." when N is over 0.
 - **Consent** (#449, three values since #452): "Yes" when the student's consent
   counts by the downloads' rule, `countsAsConsent` in `lib/cse115a/consent.ts`
   (a yes to the current, approved wording); "No" for a no to the current

@@ -4,7 +4,7 @@ import Link from "next/link";
 import { Fragment, useEffect, useId, useMemo, useState, type ReactNode } from "react";
 import { REVIEW_TEXT, teamLink } from "@/lib/cse115a/reviewText";
 import {
-  assignmentOptions, CAUSE_NOTE_MAX, causeCell, causeLines, CAUSES, causeSplit, changedByStaffLines, consentCell, consentCounts, countSplit, showsCauseControl, coverageCell, coverageFileLine, coverageNotes, DEFAULT_FILTERS, flagText, goldCell,
+  assignmentOptions, runTimeText, CAUSE_NOTE_MAX, causeCell, causeLines, CAUSES, causeSplit, changedByStaffLines, consentCell, consentCounts, countSplit, showsCauseControl, coverageCell, coverageFileLine, coverageNotes, DEFAULT_FILTERS, flagText, goldCell,
   gradeBoxLines, gradeCell, longDate, matchesPeople, metricsHref, nextTaskSort, repoCell, repoSourceLine, reportDateText, reviewHref, scoreText, staffChangeLines,
   statusCell, statusHelpLines, summarize, TASK_TABLE_TEXT, taskCell, taskListLine, taskListRows, teamOptions, visibleRows, withStatus,
   type CauseDetail, type CauseFilter, type CauseKey, type Changed, type ConsentFilter, type Filters, type People, type StatusKey, type SummaryLine, type TaskDetail, type TaskGrade, type TaskSort, type TaskSortKey, type TaskTableRow,
@@ -41,6 +41,8 @@ export const COLUMNS: Column[] = [
   { id: "task", sort: "task", label: T.columns.task },
   { id: "status", sort: "status", label: T.columns.status, help: <StatusHelp /> },
   { id: "cause", sort: "cause", label: T.columns.cause, help: T.causeHelp },
+  // #468: Flaky is folded into the Status cell's line, since the table is wider than the page at 1280 pixels.
+  { id: "runTime", sort: "runTime", label: T.columns.runTime, help: T.runTimeHelp },
   { id: "coverage", sort: "coverage", label: T.columns.coverage, help: T.coverageHelp },
   { id: "grade", sort: "grade", label: T.columns.grade },
   // Placeholders (#449): no data, no route field and no migration yet; every cell reads "Not set". They do not sort or filter.
@@ -252,6 +254,7 @@ export function TaskCells({ row, causeReady = true }: { row: TaskTableRow; cause
       <td className="px-3 py-3"><span className="font-medium">{task.slot}</span>{task.name ? <span className="block text-xs text-muted-foreground">{task.name}</span> : null}</td>
       <td className="px-3 py-3"><span>{status.label}</span>{status.detail ? <span className="block text-xs text-muted-foreground">{status.detail}</span> : null}</td>
       {causeReady ? <td className="px-3 py-3">{causeCell(row)}</td> : null}
+      <td className={`whitespace-nowrap px-3 py-3 tabular-nums${row.seconds === null ? " text-muted-foreground" : ""}`}>{runTimeText(row.seconds)}</td>
       <td className="px-3 py-3">
         <span className="tabular-nums">{coverage.main}</span>
         {coverage.detail ? <span className="block text-xs text-muted-foreground">{coverage.detail}</span> : null}
@@ -321,7 +324,7 @@ export function GradeSection({ grade }: { grade: TaskGrade | null }) {
  * "Tests and criteria" (#452), directly under the spec: the proving tests, the stored coverage run file by file, and
  * a line saying the criteria are not linked yet. Shows what the validator stored; nothing is computed here.
  */
-export function TestsSection({ detail }: { detail: Pick<TaskDetail, "validationStatus" | "failToPass" | "passToPass" | "coverage"> }) {
+export function TestsSection({ detail }: { detail: Pick<TaskDetail, "validationStatus" | "failToPass" | "passToPass" | "coverage" | "removedTests"> }) {
   return (
     <section aria-labelledby="tests-and-criteria" className="space-y-3 rounded-lg border border-border p-3">
       <h4 id="tests-and-criteria" className="font-medium">{T.testsHeading}</h4>
@@ -330,6 +333,7 @@ export function TestsSection({ detail }: { detail: Pick<TaskDetail, "validationS
         {detail.validationStatus !== "validated" ? <p className="text-xs text-muted-foreground">{T.provingGuess}</p> : null}
         {detail.failToPass.length ? <ul className="mt-1 max-h-48 list-disc overflow-auto pl-5 font-mono text-xs">{detail.failToPass.map((test) => <li key={test}>{test}</li>)}</ul> : <p className="text-muted-foreground">{T.noProvingTests}</p>}
         <p className="mt-1 text-muted-foreground">{T.stillPass(detail.passToPass)}</p>
+        {detail.removedTests > 0 ? <p className="mt-1 text-muted-foreground">{T.removedLine(detail.removedTests)}</p> : null}
       </div>
       <div>
         <h5 className="font-medium">{T.coverageHeading}</h5>
@@ -592,7 +596,7 @@ export function BenchmarkTaskTable({ slug }: { slug: string }) {
       <TaskFilters rows={rows} filters={filters} onChange={setFilters} causeReady={causeReady} />
       <p className="text-sm text-muted-foreground" role="status">{T.showing(visible.length, rows.length)}</p>
       <div className="overflow-x-auto rounded-xl border border-border bg-card">
-        <table className="w-full min-w-[1500px] text-left text-sm">
+        <table className="w-full min-w-[1650px] text-left text-sm">
           <Header sort={sort} onSort={(key) => setSort((current) => nextTaskSort(current, key))} columns={columns} />
           <tbody className="divide-y divide-border">
             {rows.length === 0 ? <tr><td colSpan={columns.length} className="px-3 py-6 text-muted-foreground">{T.noTasks}</td></tr> : null}

@@ -97,6 +97,9 @@ export const TASK_TABLE_TASK_COLUMNS = [
   "cov_covered:validation_detail->fix_coverage->lines_covered",
   "cov_executable:validation_detail->fix_coverage->lines_executable",
   "untested:validation_detail->untested_files",
+  "seconds:validation_detail->seconds",
+  "flaky:validation_detail->counts->flaky",
+  "removed:validation_detail->counts->removed_by_test_patch",
   "gold:harbor_env->gold->>status",
   "report_files:repo_metrics->filesAnalyzed",
   "report_source:repo_metrics->source->>type",
@@ -264,6 +267,10 @@ export async function loadTaskTable(db: TaskTableDb, courseId: string): Promise<
       hasReport: hasReport(task),
       reportDate: text(task?.report_date),
       cause: storedCause(source)?.key ?? null,
+      // Absent on a result written before #468: not recorded.
+      seconds: num(task?.seconds),
+      flaky: num(task?.flaky) ?? 0,
+      removedTests: num(task?.removed) ?? 0,
     };
   });
   // Newest submission first, then by assignment, email and slot, so the server's order is stable.
@@ -301,6 +308,7 @@ export const TASK_DETAIL_TASK_COLUMNS = [
   "repo_source:validation_detail->>repo_source",
   "untested:validation_detail->untested_files",
   "fix_coverage:validation_detail->fix_coverage",
+  "removed:validation_detail->counts->removed_by_test_patch",
   "report_files:repo_metrics->filesAnalyzed",
   "report_source:repo_metrics->source->>type",
   "report_date:repo_metrics->>analysis_timestamp",
@@ -371,6 +379,7 @@ export async function loadTaskDetail(db: TaskTableDb, courseId: string, sourceId
     testPatch: typeof task.test_patch === "string" ? task.test_patch : "",
     failToPass: list(task.FAIL_TO_PASS).map(String),
     passToPass: list(task.PASS_TO_PASS).length,
+    removedTests: num(task.removed) ?? 0,
     validation: validated ? { validatedAt: text(task.validated_at), repoSource, untestedFiles: list(task.untested).map(String) } : null,
     coverage: coverageDetail(task.fix_coverage),
     workPrChoice: choicePr === null ? null : {

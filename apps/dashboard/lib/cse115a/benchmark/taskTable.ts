@@ -55,6 +55,12 @@ export type TaskTableRow = {
   reportDate: string | null;
   /** The cause staff set on a task that is not validated (#468); null when none is set, or when the task is validated. */
   cause: CauseKey | null;
+  /** The validated result's total run time in seconds (`validation_detail.seconds`, #468); null when not recorded. */
+  seconds: number | null;
+  /** How many flaky tests the validated result lists (`validation_detail.counts.flaky`); 0 when none or not recorded. */
+  flaky: number;
+  /** How many tests the test patch removed (`counts.removed_by_test_patch`, #468); 0 when none or not recorded. */
+  removedTests: number;
 };
 
 // ---- Plain words ----
@@ -126,6 +132,7 @@ export const TASK_TABLE_TEXT = {
     task: "Task",
     status: "Status",
     cause: "Cause",
+    runTime: "Run time",
     coverage: "Coverage",
     gold: "Gold check",
     grade: "Final grade",
@@ -142,10 +149,19 @@ export const TASK_TABLE_TEXT = {
   goldHelp: "Harbor is the format coding agents are run in. The gold check builds this task as a Harbor task and applies the student's own change. Passed means the task's tests pass there, so the task can be solved as packaged. Not run means it has not been tried yet. The Harbor download holds only tasks that passed.",
   scoreHelp: "How good the task is as a benchmark item. It is separate from the student's grade and never changes it. Not scored yet.",
   includeHelp: "Staff's decision to put the task in the benchmark or leave it out, with a reason. Not decided yet.",
+  runTimeHelp: "How long the validator took to run this task's tests, all runs added up, from its validated result. \"Not recorded\" means the task is not validated, or its result was written before run times were kept.",
   causeHelp: "Why a task that is not validated cannot be used, as staff found it. Set it in the opened row. It changes nothing else: not the status, not a grade, not a download. \"Not set\" in the filter finds the tasks still to look at.",
   notSet: "Not set",
   // Cells.
   provingTests: (count: number) => `${count} proving ${count === 1 ? "test" : "tests"}`,
+  flakyTests: (count: number) => `${count} flaky`,
+  removedTests: (count: number) => `${count} removed by the test patch`,
+  flakyHelpLabel: "N flaky",
+  flakyHelp: "Tests that gave different results when the validator ran them again in the same state. They do not count as proof or as broken.",
+  removedHelpLabel: "N removed by the test patch",
+  removedHelp: "Tests that passed before and that the test patch removed or renamed. They do not count as broken.",
+  runTime: (minutes: number, seconds: number) => minutes > 0 ? `${minutes} min ${seconds} s` : `${seconds} s`,
+  notRecorded: "Not recorded",
   notMeasured: "Not measured",
   noRunnableLines: "No runnable changed lines",
   coverageLines: (covered: number, executable: number) => `${covered} of ${executable} changed lines`,
@@ -189,6 +205,7 @@ export const TASK_TABLE_TEXT = {
   criteriaNote: "Which acceptance criteria each test checks is not shown here yet.",
   noProvingTests: "None.",
   stillPass: (count: number) => `${count} ${count === 1 ? "test still passes" : "tests still pass"} after the change.`,
+  removedLine: (count: number) => `The test patch removed ${count} ${count === 1 ? "test" : "tests"} that passed before. They are not counted as broken.`,
   flagsHeading: "Flags",
   noFlags: "No flags.",
   validatedHeading: "Validation",
@@ -421,13 +438,16 @@ export function resultText(result: RowResult): string {
 
 /**
  * The Status heading's help: one line per result, with the box's labels and sentences, then what "Not accepted" and
- * "last run" mean. Every reason the validator writes has its row.
+ * "last run" mean, and since #468 what "N flaky" and "N removed by the test patch" under a Validated status mean. Every
+ * reason the validator writes has its row.
  */
 export function statusHelpLines(): Array<{ label: string; meaning: string }> {
   return [
     ...RESULTS.map((result) => ({ label: result.label, meaning: result.meaning })),
     { label: TASK_TABLE_TEXT.notAccepted("…"), meaning: TASK_TABLE_TEXT.notAcceptedHelp },
     { label: TASK_TABLE_TEXT.lastRun("…"), meaning: TASK_TABLE_TEXT.lastRunHelp },
+    { label: TASK_TABLE_TEXT.flakyHelpLabel, meaning: TASK_TABLE_TEXT.flakyHelp },
+    { label: TASK_TABLE_TEXT.removedHelpLabel, meaning: TASK_TABLE_TEXT.removedHelp },
   ];
 }
 
@@ -508,10 +528,24 @@ export function consentCounts(rows: readonly Pick<TaskTableRow, "validationStatu
   return { consented, notConsented: validated.length - consented };
 }
 
-/** The Status cell: the result's words; for a validated row, the number of proving tests. */
+/**
+ * The Status cell: the result's words; for a validated row, the number of proving tests, then the flaky tests and the
+ * tests the test patch removed when there are any (#468: Flaky is folded in here, since the table is already wide).
+ */
 export function statusCell(row: TaskTableRow): { label: string; detail: string | null } {
   const result = rowResult(row);
-  return { label: resultText(result), detail: result.key === "validated" ? TASK_TABLE_TEXT.provingTests(row.provingTests) : null };
+  if (result.key !== "validated") return { label: resultText(result), detail: null };
+  const parts = [TASK_TABLE_TEXT.provingTests(row.provingTests)];
+  if (row.flaky > 0) parts.push(TASK_TABLE_TEXT.flakyTests(row.flaky));
+  if (row.removedTests > 0) parts.push(TASK_TABLE_TEXT.removedTests(row.removedTests));
+  return { label: resultText(result), detail: parts.join(" · ") };
+}
+
+/** The Run time cell: "2 min 5 s", "45 s", or "Not recorded". */
+export function runTimeText(seconds: number | null): string {
+  if (seconds === null || !Number.isFinite(seconds) || seconds < 0) return TASK_TABLE_TEXT.notRecorded;
+  const whole = Math.round(seconds);
+  return TASK_TABLE_TEXT.runTime(Math.floor(whole / 60), whole % 60);
 }
 
 // ---- The other cells ----
@@ -691,13 +725,13 @@ export function teamOptions(rows: readonly TaskTableRow[]): string[] {
   return all.sort((a, b) => teamName(a).toLowerCase().localeCompare(teamName(b).toLowerCase()) || a.toLowerCase().localeCompare(b.toLowerCase()));
 }
 
-export type TaskSortKey = "assignment" | "team" | "who" | "consent" | "task" | "status" | "cause" | "coverage" | "gold" | "grade" | "staffChanges" | "repo";
+export type TaskSortKey = "assignment" | "team" | "who" | "consent" | "task" | "status" | "cause" | "runTime" | "coverage" | "gold" | "grade" | "staffChanges" | "repo";
 export type TaskSort = { key: TaskSortKey; direction: "asc" | "desc" } | null;
 
-export const TASK_SORT_KEYS: readonly TaskSortKey[] = ["assignment", "team", "who", "consent", "task", "status", "cause", "coverage", "gold", "grade", "staffChanges", "repo"];
+export const TASK_SORT_KEYS: readonly TaskSortKey[] = ["assignment", "team", "who", "consent", "task", "status", "cause", "runTime", "coverage", "gold", "grade", "staffChanges", "repo"];
 
 /** Numeric columns sort descending first, like the Submissions table's scores. */
-const NUMERIC_KEYS: readonly TaskSortKey[] = ["coverage", "grade", "repo"];
+const NUMERIC_KEYS: readonly TaskSortKey[] = ["runTime", "coverage", "grade", "repo"];
 
 export function isNumericColumn(key: TaskSortKey): boolean {
   return NUMERIC_KEYS.includes(key);
@@ -718,6 +752,7 @@ function sortValue(row: TaskTableRow, key: TaskSortKey): string | number | null 
     }
     // The causes' order; a row with none goes last.
     case "cause": return causeCell(row) ? CAUSES.findIndex((cause) => cause.key === row.cause) : null;
+    case "runTime": return row.seconds !== null && Number.isFinite(row.seconds) && row.seconds >= 0 ? row.seconds : null;
     case "coverage": return coveragePercent(row);
     case "gold": return row.gold === "passed" ? 0 : row.gold === "failed" ? 1 : null;
     case "grade": return row.grade ? row.grade.total : null;
@@ -782,6 +817,8 @@ export type TaskDetail = {
   testPatch: string;
   failToPass: string[];
   passToPass: number;
+  /** How many tests the test patch removed (`validation_detail.counts.removed_by_test_patch`, #468); 0 when none or not recorded. */
+  removedTests: number;
   validation: null | { validatedAt: string | null; repoSource: "github" | "snapshot" | null; untestedFiles: string[] };
   /** The stored coverage run (`validation_detail.fix_coverage`), as the validator wrote it; null when there is none. */
   coverage: CoverageDetail | null;

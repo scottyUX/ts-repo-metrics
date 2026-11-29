@@ -4,7 +4,7 @@
 import { coverageCell } from "@/lib/cse115a/benchmark/validation/fixCoverage";
 import { STAFF_REBUILT_FLAG } from "@/lib/cse115a/benchmark/validation/rebuildRow";
 import { withRebuild, type TaskRow, type ValidationReason, type ValidationResult } from "@/lib/cse115a/benchmark/validation/validateTask";
-import { HARBOR_ENV_MIGRATION, HARBOR_GOLD_FAILED_FLAG, managedFlags, PROOF_OUTSIDE_FLAG, REASON_FLAG_PREFIX, resultGold, staleCaptureFlags, UNTESTED_FILES_FLAG, VALIDATION_DETAIL_MIGRATION, validationDetail } from "@/lib/cse115a/benchmark/validation/writeback";
+import { HARBOR_ENV_MIGRATION, HARBOR_GOLD_FAILED_FLAG, managedFlags, PROOF_OUTSIDE_FLAG, REASON_FLAG_PREFIX, resultGold, resultSeconds, staleCaptureFlags, UNTESTED_FILES_FLAG, VALIDATION_DETAIL_MIGRATION, validationDetail } from "@/lib/cse115a/benchmark/validation/writeback";
 
 /** Parses a JSON array (Supabase `json_agg`) or JSON Lines (one row per line). */
 export function parseRows(text: string): TaskRow[] {
@@ -118,7 +118,7 @@ export function summarize(results: ValidationResult[]): Summary {
   const byReason: Record<string, number> = {};
   const rows = results.map((r) => {
     if (r.validation_status === "rejected") byReason[r.reason ?? "unknown"] = (byReason[r.reason ?? "unknown"] ?? 0) + 1;
-    const seconds = Math.round(Object.values(r.timings).reduce((a, b) => a + b, 0) / 1000);
+    const seconds = resultSeconds(r);
     return {
       instance_id: r.instance_id,
       status: r.validation_status,

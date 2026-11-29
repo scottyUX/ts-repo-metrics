@@ -11,7 +11,7 @@ import { createElement, isValidElement, type ReactElement, type ReactNode } from
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
-  CAUSE_NOTE_MAX, causeCell, causeLabel, causeLines, CAUSES, causeSplit, isCauseKey, matchesCause, showsCauseControl,
+  runTimeText, CAUSE_NOTE_MAX, causeCell, causeLabel, causeLines, CAUSES, causeSplit, isCauseKey, matchesCause, showsCauseControl,
   ATTEMPT_FLAG_PREFIX, changedByStaffLines, consentCell, countSplit, coverageFileLine, coverageNotes, matchesPeople, taskListLine, taskListRows, type CoverageDetail, type StatusKey, consentCounts, coverageCell, DEFAULT_FILTERS, FLAG_TEXT, flagText, goldCell, gradeBoxes, gradeBoxLines, gradeCell,
   matchesFilters, nextTaskSort, REASON_FLAG_PREFIX, REASON_RESULT, repoCell, reportDateText, RESULTS, sortTaskRows, staffChangeLines, statusCell, statusHelpLines,
   statusKey, summarize, TASK_SORT_KEYS, TASK_TABLE_TEXT, taskCell, visibleRows, withStatus,
@@ -215,7 +215,7 @@ async function detail(id: string): Promise<TaskDetail> {
 function row(patch: Partial<TaskTableRow> = {}): TaskTableRow {
   return {
     id: "r", submissionId: "s", assignment: 1, slot: 1, team: "kettle-co/kettle-app", email: "ann.example@ucsc.edu", staff: false, consent: "not_yet", taskId: "US-1-T-1", title: "Kettle alarm",
-    validationStatus: "candidate", flags: [], provingTests: 0, coverage: null, untestedFiles: 0, gold: null, grade: null, extraCodePrs: 0, hasReport: false, reportDate: null, cause: null,
+    validationStatus: "candidate", flags: [], provingTests: 0, coverage: null, untestedFiles: 0, gold: null, grade: null, extraCodePrs: 0, hasReport: false, reportDate: null, cause: null, seconds: null, flaky: 0, removedTests: 0,
     ...patch,
   };
 }
@@ -227,7 +227,7 @@ function allKeys(value: unknown, keys: string[] = []): string[] {
   return keys;
 }
 
-const ROW_KEYS = ["id", "submissionId", "assignment", "slot", "team", "email", "staff", "consent", "taskId", "title", "validationStatus", "flags", "provingTests", "coverage", "untestedFiles", "gold", "grade", "extraCodePrs", "hasReport", "reportDate", "cause"].sort();
+const ROW_KEYS = ["id", "submissionId", "assignment", "slot", "team", "email", "staff", "consent", "taskId", "title", "validationStatus", "flags", "provingTests", "coverage", "untestedFiles", "gold", "grade", "extraCodePrs", "hasReport", "reportDate", "cause", "seconds", "flaky", "removedTests"].sort();
 
 /** Walks a rendered element tree (function components called, hooks-free ones only; HelpTip is not) and returns every element. */
 function elements(node: ReactNode, out: ReactElement[] = []): ReactElement[] {
@@ -652,7 +652,7 @@ describe("3. opening a row", () => {
 
   const base: TaskDetail = {
     id: "x", submissionId: "sub-x", slot: 1, validationStatus: "candidate", flags: [], problemStatement: "Spec", patch: "p", testPatch: "t", failToPass: [], passToPass: 0,
-    validation: null, workPrChoice: null, extraCodePrs: [], hasReport: true, reportDate: "2026-11-12T00:00:00Z", grade: null, scores: null, coverage: null, cause: null, causeReady: false,
+    validation: null, workPrChoice: null, extraCodePrs: [], hasReport: true, reportDate: "2026-11-12T00:00:00Z", grade: null, scores: null, coverage: null, cause: null, causeReady: false, removedTests: 0,
   };
   const choice = { prNumber: 12, submittedPrNumber: 9, reason: "Code is in #12.", chosenBy: "ta-one@ucsc.edu", chosenAt: "2026-11-20T18:00:00Z" };
   const extras = [{ prNumber: 14, reason: "Timer part.", addedBy: "ta-one@ucsc.edu", addedAt: "2026-11-21T10:00:00Z" }];
@@ -750,7 +750,7 @@ describe("4. Consent column and counts (#449, three values since #452)", () => {
 
   it("the headings and their order (#452); Consent follows Who and sorts", () => {
     expect(COLUMNS.map((column) => column.label)).toEqual([
-      "Sprint", "Team", "Who", "Consent", "Task", "Status", "Cause", "Coverage", "Final grade", "Score", "Gold check", "Include", "Repo", "Staff changes",
+      "Sprint", "Team", "Who", "Consent", "Task", "Status", "Cause", "Run time", "Coverage", "Final grade", "Score", "Gold check", "Include", "Repo", "Staff changes",
     ]);
     expect(COLUMNS.find((column) => column.id === "consent")!.sort).toBe("consent");
   });
@@ -810,9 +810,9 @@ describe("4. wording: Sprint, Coverage, the line under Tasks (#449, #454)", () =
 describe("4. help on the headings (#449)", () => {
   const header = () => renderToStaticMarkup(createElement("table", null, createElement(Header, { sort: null, onSort: () => {} })));
 
-  it("Status, Cause, Coverage, Score, Gold check, Include and Repo have a ? button pointing at their panel", () => {
+  it("Status, Cause, Run time, Coverage, Score, Gold check, Include and Repo have a ? button pointing at their panel", () => {
     const markup = header();
-    for (const [id, label] of [["status", "Status"], ["cause", "Cause"], ["coverage", "Coverage"], ["score", "Score"], ["gold", "Gold check"], ["include", "Include"], ["repo", "Repo"]]) {
+    for (const [id, label] of [["status", "Status"], ["cause", "Cause"], ["runTime", "Run time"], ["coverage", "Coverage"], ["score", "Score"], ["gold", "Gold check"], ["include", "Include"], ["repo", "Repo"]]) {
       expect(markup).toContain(`<button type="button" aria-label="What ${label} means" aria-describedby="help-${id}"`);
       expect(markup).toMatch(new RegExp(`<span id="help-${id}" role="tooltip" hidden=""`));
     }
@@ -842,6 +842,9 @@ describe("4. help on the headings (#449)", () => {
     expect(lines.slice(RESULTS.length)).toEqual([
       { label: "Not accepted: …", meaning: "Staff wrote this result back as the validator's decision." },
       { label: "No result yet · last run: …", meaning: "The validator's last run of the task ended this way. The task is still waiting for a result." },
+      // #468: Flaky and removed tests are in the Status cell's line, so the Status help says what they mean.
+      { label: "N flaky", meaning: "Tests that gave different results when the validator ran them again in the same state. They do not count as proof or as broken." },
+      { label: "N removed by the test patch", meaning: "Tests that passed before and that the test patch removed or renamed. They do not count as broken." },
     ]);
     // Every reason the validator writes has its row.
     for (const reason of ["no_fail_to_pass", "regressions", "regression_skip", "env_unsupported", "env_error", "no_source_patch", "no_test_patch", "test_file_never_loaded"]) expect(REASON_RESULT[reason]).toBeDefined();
@@ -1219,7 +1222,7 @@ describe("5. the results box (#452)", () => {
       .map((element) => (element.props as { children: unknown[] }).children.join(""));
     expect(options("students")).toEqual(["Validated (1)", "Our run failed (1)", "Not tried yet (0)"]);
     expect(options("everyone")).toEqual(["Validated (1)", "Our run failed (2)", "Not tried yet (0)"]);
-    expect(statusHelpLines().map((line) => line.label)).toEqual([...RESULTS.map((result) => result.label), "Not accepted: …", "No result yet · last run: …"]);
+    expect(statusHelpLines().map((line) => line.label)).toEqual([...RESULTS.map((result) => result.label), "Not accepted: …", "No result yet · last run: …", "N flaky", "N removed by the test patch"]);
   });
 
   it("the attempt flag: the same prefix as write-back, and in plain words in the opened row's Flags", () => {
@@ -1294,7 +1297,7 @@ describe("6. Tests and criteria in the opened row (#452)", () => {
     expect(coverageNotes({ ...none, status: "unavailable", reason: "no coverage tool for this runner" })).toEqual(["The coverage run could not measure this task.", "The coverage run says: no coverage tool for this runner"]);
     expect(coverageNotes({ ...none, status: "partial", filesChanged: 1, filesRun: 1, linesCovered: 1, linesExecutable: 4, reason: "one step failed" }))
       .toEqual(["In total, the proving tests run 1 of 1 changed code file.", "In the files they run, they run 1 of 4 changed lines.", "Partly measured.", "The coverage run says: one step failed"]);
-    const markup = renderToStaticMarkup(createElement(TestsSection, { detail: { validationStatus: "candidate", failToPass: [], passToPass: 0, coverage: null } }));
+    const markup = renderToStaticMarkup(createElement(TestsSection, { detail: { validationStatus: "candidate", failToPass: [], passToPass: 0, coverage: null, removedTests: 0 } }));
     expect(markup).toContain("Read from the test patch; no test run has proven them yet.");
     expect(markup).toContain("<p class=\"mt-1\">Not measured yet.</p>");
     expect(markup).toContain("Which acceptance criteria each test checks is not shown here yet.");
@@ -1456,5 +1459,57 @@ describe("7. a cause set by staff (#468)", () => {
     expect(view({ save: { status: "failed", message: "down" } })).toContain("The cause could not be saved: down");
     expect(causeLines({ key: "waiting_on_student", note: null, by: "prof-x@ucsc.edu", at: "2026-11-27T00:00:00Z" })).toEqual(["What it would take: An answer from the student", "Set by prof-x@ucsc.edu on Nov 27, 2026."]);
     expect(causeLines(null)).toEqual([]);
+  });
+});
+
+// ---- 8. More of what the validator knows (#468) ----
+
+describe("8. run time, flaky and removed tests (#468)", () => {
+  it("run time reads in minutes and seconds, or Not recorded", () => {
+    expect(runTimeText(125)).toBe("2 min 5 s");
+    expect(runTimeText(45)).toBe("45 s");
+    expect(runTimeText(0)).toBe("0 s");
+    expect(runTimeText(3600)).toBe("60 min 0 s");
+    expect(runTimeText(null)).toBe("Not recorded");
+    expect(runTimeText(-1)).toBe("Not recorded");
+  });
+
+  it("run time sorts as a number, longest first, Not recorded last both ways", () => {
+    const rows = [row({ id: "none" }), row({ id: "short", seconds: 45 }), row({ id: "long", seconds: 125 }), row({ id: "mid", seconds: 60 })];
+    expect(nextTaskSort(null, "runTime")).toEqual({ key: "runTime", direction: "desc" });
+    expect(sortTaskRows(rows, { key: "runTime", direction: "desc" }).map((item) => item.id)).toEqual(["long", "mid", "short", "none"]);
+    expect(sortTaskRows(rows, { key: "runTime", direction: "asc" }).map((item) => item.id)).toEqual(["short", "mid", "long", "none"]);
+  });
+
+  it("the Status line adds flaky and removed tests when over 0, on a validated row only", () => {
+    expect(statusCell(row({ validationStatus: "validated", provingTests: 2 })).detail).toBe("2 proving tests");
+    expect(statusCell(row({ validationStatus: "validated", provingTests: 2, flaky: 1, removedTests: 3 })).detail).toBe("2 proving tests · 1 flaky · 3 removed by the test patch");
+    expect(statusCell(row({ validationStatus: "validated", provingTests: 1, removedTests: 1 })).detail).toBe("1 proving test · 1 removed by the test patch");
+    expect(statusCell(row({ flaky: 2 })).detail).toBeNull();
+  });
+
+  it("the Run time column follows Cause, with help; there is no Flaky column", () => {
+    const ids = COLUMNS.map((column) => column.id);
+    expect(ids.indexOf("runTime")).toBe(ids.indexOf("cause") + 1);
+    expect(ids).not.toContain("flaky");
+    expect(COLUMNS.find((column) => column.id === "runTime")).toMatchObject({ sort: "runTime", label: "Run time", help: TASK_TABLE_TEXT.runTimeHelp });
+    const cell = renderToStaticMarkup(createElement("table", null, createElement("tbody", null, createElement("tr", null, createElement(TaskCells, { row: row({ seconds: 125 }) })))));
+    expect(cell).toContain(">2 min 5 s</td>");
+  });
+
+  it("the list reads the three numbers from validation_detail; a detail written before #468 reads as not recorded", async () => {
+    const tasks = state.tables.cse_benchmark_tasks!;
+    const first = tasks.find((item) => item.instance_id === "kettle-co__kettle-app-US-1-T-1")!;
+    first.validation_detail = { ...(first.validation_detail as object), seconds: 125, counts: { absent_to_pass: 0, flaky: 2, proof_outside_test_patch: 0, removed_by_test_patch: 1 } };
+    const rows = await listRows();
+    expect(rows.find((item) => item.id === "src-1")).toMatchObject({ seconds: 125, flaky: 2, removedTests: 1 });
+    // src-4's detail has neither field.
+    expect(rows.find((item) => item.id === "src-4")).toMatchObject({ seconds: null, flaky: 0, removedTests: 0 });
+    const open = await detail("src-1");
+    expect(open.removedTests).toBe(1);
+    const markup = renderToStaticMarkup(createElement(TestsSection, { detail: open }));
+    expect(markup).toContain("The test patch removed 1 test that passed before. They are not counted as broken.");
+    expect(renderToStaticMarkup(createElement(TestsSection, { detail: { ...open, removedTests: 0 } }))).not.toContain("The test patch removed");
+    expect(TASK_TABLE_TEXT.removedLine(2)).toBe("The test patch removed 2 tests that passed before. They are not counted as broken.");
   });
 });
