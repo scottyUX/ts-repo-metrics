@@ -9,8 +9,11 @@ import type { BenchmarkSave, Submission } from "./runner";
 // flags. A different merge commit means the student's PR changed: the instance is captured again
 // and the new source row goes back to 'candidate' for the validator. So does a row captured under the
 // other diff rule (#382): a source is "same" only when both or neither have `base_commit_from_merge_base`,
-// because a row from before #382 holds a different base and patch for the same merge commit. Pure, so it is tested
-// without a database; supabaseStore reads the stored sources and applies the plan.
+// because a row from before #382 holds a different base and patch for the same merge commit. Since #466 a row is
+// built from the main PR and its extra PRs (#437), so a source is "same" only when its task's extra PRs have the same
+// merge commits, in merge order, as this capture's task's: a regrade of the same submission keeps a combined row, and
+// a new attempt (which carries no extra PRs over) or a change of extra PRs since gets the row captured again. Pure,
+// so it is tested without a database; supabaseStore reads the stored sources and applies the plan.
 
 /** A source row already stored for an instance, with the merge commit of the task it was captured from. */
 export type StoredSource = {
@@ -21,6 +24,11 @@ export type StoredSource = {
   flags: string[];
   /** `pr.mergeCommitSha` of the task in that source's submission snapshot; null when unknown. */
   merge_commit: string | null;
+  /**
+   * #466: the merge commits of that task's extra PRs (#437), in merge order, from the same snapshot
+   * (snapshotExtraCodePrs). Missing or empty: none.
+   */
+  extra_merge_commits?: string[];
 };
 
 export type SourceUpsert = {
@@ -49,9 +57,12 @@ const MERGE_BASE_FLAG = "base_commit_from_merge_base";
 
 /**
  * #437: the flag of a row whose task has extra PRs. It follows this capture's task, never a settled source's: a new
- * attempt with the same main PR carries no extra PRs over, so it does not carry the flag over either.
+ * attempt with the same main PR carries no extra PRs over, so it does not carry the flag over either, and (#466) its
+ * extra PRs differ from the settled source's, so it gets a main-only row.
  */
 const EXTRA_CODE_PRS_FLAG = "extra_code_prs";
+
+const sameList = (a: string[], b: string[]) => a.length === b.length && a.every((item, index) => item === b[index]);
 
 export function planBenchmarkSave(submission: Submission, rows: BenchmarkSave[], stored: StoredSource[], now: string): BenchmarkSavePlan {
   const plan: BenchmarkSavePlan = { tasks: [], sources: [], kept: [] };
@@ -68,16 +79,18 @@ export function planBenchmarkSave(submission: Submission, rows: BenchmarkSave[],
     };
     const settled = stored.filter((s) => s.instance_id === id && s.validation_status !== "candidate");
     const mergeBaseRule = row.flags.includes(MERGE_BASE_FLAG);
+    const extras = row.extraMergeCommits ?? [];
     const same = settled.find((s) => s.merge_commit != null && s.merge_commit === row.mergeCommit
-      && s.flags.includes(MERGE_BASE_FLAG) === mergeBaseRule);
+      && s.flags.includes(MERGE_BASE_FLAG) === mergeBaseRule && sameList(s.extra_merge_commits ?? [], extras));
     if (same) {
       // Unchanged PR: keep the instance (validated lists, a staff rebuild) and carry the status and
       // every flag the settled source has (validator and staff flags) onto this source row.
       plan.kept.push(id);
       plan.sources.push({ ...base, flags: [...new Set([...row.flags, ...same.flags.filter((flag) => flag !== EXTRA_CODE_PRS_FLAG)])], validation_status: same.validation_status });
     } else if (settled.length > 0) {
-      // The PR changed since the row was judged, or the row was captured under the other diff rule (#382):
-      // capture it again and send it back to the validator.
+      // The PR changed since the row was judged, or the row was captured under the other diff rule (#382), or the
+      // task's extra PRs differ from the ones the row was built from (#466): capture it again and send it back to the
+      // validator.
       // The capture's validation fields are empty, and the Harbor recipe and validation detail go with them.
       plan.tasks.push({ ...row.instance, harbor_env: null, validation_detail: null });
       plan.sources.push({ ...base, validation_status: "candidate" });

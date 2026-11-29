@@ -16,6 +16,8 @@ import { applySteps, patchFiles, patchStepFiles } from "@/lib/cse115a/benchmark/
 import { containerScript } from "@/lib/cse115a/benchmark/validation/runner";
 import { withPatchedWorktree } from "@/lib/cse115a/benchmark/validation/runRow";
 import { changedFilesInPatch, deletedFilesInPatch, filesInPatch } from "@/lib/cse115a/benchmark/validation/validateTask";
+import { planBenchmarkSave, snapshotExtraCodePrs, type StoredSource } from "@/lib/cse115a/jobs/benchmarkSave";
+import { runNextJob, type BenchmarkSave, type JobStore, type Submission } from "@/lib/cse115a/jobs/runner";
 import type { ExtraCodePr, TaskSnapshot } from "@/lib/cse115a/submissionSnapshot";
 import { deleteDiff, fileDiff, ROW_PIN_TASKS, rowTask, TASK_PATH } from "./cse115aExtrasInRowFixture";
 
@@ -261,4 +263,62 @@ const HARBOR_ENV: HarborEnv = {
 const harborRow = (patch: string, testPatch: string) => ({
   instance_id: "team-kappa__kettle-US-7-T-1", repo: "team-kappa/kettle", base_commit: "0".repeat(40), patch, test_patch: testPatch,
   FAIL_TO_PASS: ["src/__tests__/kettle.test.ts::stops"], PASS_TO_PASS: [],
+});
+
+// ---------------------------------------------------------------------------------------------------------------------
+// 3. A later save must not undo the rebuild.
+
+describe("3. planBenchmarkSave with extra PRs", () => {
+  const sub = (id = "sub-kappa"): Submission => ({ id, course_id: "course-k", user_id: "user-k", assignment_number: 7, status: "graded", superseded_at: null, snapshot: { version: 1, capturedAt: "2026-10-05T00:00:00.000Z", tasks: [] } });
+  const tests = extra(6, KETTLE_TEST);
+  const more = extra(8, fileDiff("src/lid.ts", "l"));
+  const task = (extras: ExtraCodePr[]) => rowTask({ diff: KETTLE, ...(extras.length ? { extraCodePrs: extras } : {}) });
+  /** The row a benchmark job saves for the task, as runBenchmark builds it. */
+  const save = (extras: ExtraCodePr[]): BenchmarkSave => {
+    const t = task(extras);
+    return { slot: 1, mergeCommit: t.pr.mergeCommitSha, extraMergeCommits: extras.map((e) => e.mergeCommitSha), ...build(t) };
+  };
+  const settled = (extras: ExtraCodePr[], submissionId = "sub-kappa"): StoredSource => ({
+    instance_id: build(task(extras)).instance.instance_id, assignment_submission_id: submissionId, task_slot: 1, validation_status: "validated",
+    flags: [...build(task(extras)).flags, "validator_note"], merge_commit: "m".repeat(40), extra_merge_commits: extras.map((e) => e.mergeCommitSha),
+  });
+
+  it("a regrade or re-save of the same submission keeps a combined row (it does not replace it with a main-only one)", () => {
+    const plan = planBenchmarkSave(sub(), [save([tests])], [settled([tests])], "2026-11-28T00:00:00.000Z");
+    expect(plan.tasks).toEqual([]);
+    expect(plan.kept).toHaveLength(1);
+    expect(plan.sources[0]).toMatchObject({ validation_status: "validated", flags: expect.arrayContaining(["extra_code_prs", "validator_note"]) });
+  });
+
+  it("does not keep a stale row after the extra PRs changed: added, removed or swapped, it is captured again as a candidate", () => {
+    for (const [before, now] of [[[], [tests]], [[tests], []], [[tests], [tests, more]], [[tests], [more]]] as ExtraCodePr[][][]) {
+      const plan = planBenchmarkSave(sub(), [save(now)], [settled(before)], "2026-11-28T00:00:00.000Z");
+      expect(plan.kept).toEqual([]);
+      expect(plan.tasks).toEqual([{ ...save(now).instance, harbor_env: null, validation_detail: null }]);
+      expect(plan.sources[0]!.validation_status).toBe("candidate");
+    }
+  });
+
+  it("a new attempt (no extra PRs carried over) gets a main-only row, back to candidate, without the flag", () => {
+    const plan = planBenchmarkSave(sub("sub-kappa-2"), [save([])], [settled([tests], "sub-kappa")], "2026-11-28T00:00:00.000Z");
+    expect(plan.tasks[0]!.test_patch).toBe("");
+    expect(plan.tasks[0]!.patch).toBe(KETTLE);
+    expect(plan.sources[0]).toMatchObject({ assignment_submission_id: "sub-kappa-2", validation_status: "candidate" });
+    expect(plan.sources[0]!.flags).not.toContain("extra_code_prs");
+  });
+
+  it("runBenchmark gives the extra PRs' merge commits in merge order; the store reads the source's from its snapshot", async () => {
+    let saved: BenchmarkSave[] = [];
+    const store: JobStore = {
+      claim: async () => ({ id: "j", assignment_submission_id: "sub-kappa", kind: "benchmark", attempts: 1 }),
+      loadSubmission: async () => ({ ...sub(), snapshot: { version: 1, capturedAt: "", tasks: [task([more, tests]), rowTask({ slot: 2, taskId: "US-7-T-2" })] } }),
+      setSubmissionStatus: async () => {}, saveGrades: async () => {}, finishJob: async () => {},
+      loadRepoMetrics: async () => null, loadStudentEmail: async () => null,
+      saveBenchmark: async (_submission, rows) => { saved = rows; },
+    };
+    await runNextJob(store, { grade: async () => [] }, () => new Date(), {});
+    expect(saved.map((row) => row.extraMergeCommits)).toEqual([[tests.mergeCommitSha, more.mergeCommitSha], []]);
+    expect(saved[0]!.instance.test_patch).toBe(KETTLE_TEST);
+    expect(snapshotExtraCodePrs({ tasks: [task([more, tests])] }, 1).map((e) => e.merge_commit)).toEqual([tests.mergeCommitSha, more.mergeCommitSha]);
+  });
 });

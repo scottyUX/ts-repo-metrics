@@ -515,14 +515,23 @@ describe("7. the benchmark row (part 6)", () => {
     expect(snapshotExtraCodePrs(null, 1)).toEqual([]);
   });
 
-  it("a new attempt with the same main PR does not carry the flag over from a settled source", () => {
+  it("a new attempt with the same main PR does not carry the flag over from a settled source; #466: it gets a main-only row, back to candidate", () => {
     const sub = submission([savedTask()], { id: "new-attempt" });
     const built = buildInstance(savedTask(), 3, null);
-    const settled: StoredSource = { ...source("validated", [...built.flags, EXTRA_CODE_PRS_FLAG, "validator_note"]), assignment_submission_id: SUBMISSION_ID, merge_commit: savedTask().pr.mergeCommitSha };
-    const plan = planBenchmarkSave(sub, [{ slot: 1, instance: built.instance, flags: built.flags, mergeCommit: savedTask().pr.mergeCommitSha }], [settled], NOW);
-    expect(plan.kept).toEqual([instance]);
-    expect(plan.sources[0]!.flags).toEqual([...built.flags, "validator_note"]);
-    expect(plan.sources[0]!.validation_status).toBe("validated");
+    const settled: StoredSource = {
+      ...source("validated", [...built.flags, EXTRA_CODE_PRS_FLAG, "validator_note"]), assignment_submission_id: SUBMISSION_ID,
+      merge_commit: savedTask().pr.mergeCommitSha, extra_merge_commits: [extraOf(14).mergeCommitSha],
+    };
+    const plan = planBenchmarkSave(sub, [{ slot: 1, instance: built.instance, flags: built.flags, mergeCommit: savedTask().pr.mergeCommitSha, extraMergeCommits: [] }], [settled], NOW);
+    expect(plan.kept).toEqual([]);
+    expect(plan.tasks).toEqual([{ ...built.instance, harbor_env: null, validation_detail: null }]);
+    expect(plan.sources[0]!.flags).toEqual(built.flags);
+    expect(plan.sources[0]!.validation_status).toBe("candidate");
+    // A settled source without extra PRs is still kept, and carries its flags over, as before #466.
+    const plainSettled: StoredSource = { ...settled, flags: [...built.flags, "validator_note"], extra_merge_commits: [] };
+    const kept = planBenchmarkSave(sub, [{ slot: 1, instance: built.instance, flags: built.flags, mergeCommit: savedTask().pr.mergeCommitSha }], [plainSettled], NOW);
+    expect(kept.kept).toEqual([instance]);
+    expect(kept.sources[0]).toMatchObject({ flags: [...built.flags, "validator_note"], validation_status: "validated" });
   });
 });
 
