@@ -495,7 +495,8 @@ counting Yes only. (#452's "Who can fix it" column is gone.)
 
 Columns (#452 order): Sprint (the assignment number; only this table says
 "Sprint", the Submissions page keeps "Assignment"), Team (one line), Who (with a
-"Staff" tag for an email in `cse_course_roles`), Consent, Task, Status, Cause
+"Staff" tag for an email in `cse_course_roles`), Consent, Task, Task file (#468,
+below), Status, Cause
 (#468, below), Run time (#468: `validation_detail.seconds` as "2 min 5 s", sorts as
 a number, "Not recorded" last when absent), Coverage
 (`validation_detail.fix_coverage`; its help says the numbers are
@@ -571,6 +572,20 @@ rationales, quotes or notes. `GET .../courses/<slug>/benchmark/tasks/<source
 id>` returns one task for the opened row, with its grade by box, the four
 scores and the stored coverage run's files and totals; it reads the stored
 report to score it and never sends the report.
+
+**Task file** (#468): "412 words · 6 criteria · 4 specs", sorted by words,
+longest first; the opened row shows the same line beside the Spec heading. Its
+help: "How long the task file is. A look-here number, not a quality score." The
+list route reads the four stored sections of the snapshot's task file
+(`spec.description`, `specs`, `requirements`, `acceptanceCriteria`) on the server
+and sends three numbers, never the text (`taskFileCounts` in `taskTable.ts`).
+Words: whitespace-separated pieces holding a letter or digit, over all four
+sections. Criteria and specs, by one rule (`sectionItems`): a top-level list
+item ("-", "*", "+", "1." or "1)" at the left margin, at most one space in; a
+checkbox item counts) is one, and a table body row (after a header row and its
+"---" row) is one; nested items, the header row and anything in a code fence do
+not count. A section with text but no item reads "criteria in prose" or "specs
+in prose"; a task with no stored sections reads "Not recorded".
 
 **Cause** (#468). A task that is not validated can carry a cause staff found,
 one of six (`CAUSES` in `lib/cse115a/benchmark/taskTable.ts`, next to

@@ -11,7 +11,7 @@ import { createElement, isValidElement, type ReactElement, type ReactNode } from
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
-  untestedNote, runTimeText, CAUSE_NOTE_MAX, causeCell, causeLabel, causeLines, CAUSES, causeSplit, isCauseKey, matchesCause, showsCauseControl,
+  sectionItems, taskFileCounts, taskFileText, wordCount, untestedNote, runTimeText, CAUSE_NOTE_MAX, causeCell, causeLabel, causeLines, CAUSES, causeSplit, isCauseKey, matchesCause, showsCauseControl,
   ATTEMPT_FLAG_PREFIX, changedByStaffLines, consentCell, countSplit, coverageFileLine, coverageNotes, matchesPeople, taskListLine, taskListRows, type CoverageDetail, type StatusKey, consentCounts, coverageCell, DEFAULT_FILTERS, FLAG_TEXT, flagText, goldCell, gradeBoxes, gradeBoxLines, gradeCell,
   matchesFilters, nextTaskSort, REASON_FLAG_PREFIX, REASON_RESULT, repoCell, reportDateText, RESULTS, sortTaskRows, staffChangeLines, statusCell, statusHelpLines,
   statusKey, summarize, TASK_SORT_KEYS, TASK_TABLE_TEXT, taskCell, visibleRows, withStatus,
@@ -216,7 +216,7 @@ async function detail(id: string): Promise<TaskDetail> {
 function row(patch: Partial<TaskTableRow> = {}): TaskTableRow {
   return {
     id: "r", submissionId: "s", assignment: 1, slot: 1, team: "kettle-co/kettle-app", email: "ann.example@ucsc.edu", staff: false, consent: "not_yet", taskId: "US-1-T-1", title: "Kettle alarm",
-    validationStatus: "candidate", flags: [], provingTests: 0, coverage: null, untestedFiles: 0, gold: null, grade: null, extraCodePrs: 0, hasReport: false, reportDate: null, cause: null, seconds: null, flaky: 0, removedTests: 0, untestedSource: null,
+    validationStatus: "candidate", flags: [], provingTests: 0, coverage: null, untestedFiles: 0, gold: null, grade: null, extraCodePrs: 0, hasReport: false, reportDate: null, cause: null, seconds: null, flaky: 0, removedTests: 0, untestedSource: null, taskFile: null,
     ...patch,
   };
 }
@@ -228,7 +228,7 @@ function allKeys(value: unknown, keys: string[] = []): string[] {
   return keys;
 }
 
-const ROW_KEYS = ["id", "submissionId", "assignment", "slot", "team", "email", "staff", "consent", "taskId", "title", "validationStatus", "flags", "provingTests", "coverage", "untestedFiles", "gold", "grade", "extraCodePrs", "hasReport", "reportDate", "cause", "seconds", "flaky", "removedTests", "untestedSource"].sort();
+const ROW_KEYS = ["id", "submissionId", "assignment", "slot", "team", "email", "staff", "consent", "taskId", "title", "validationStatus", "flags", "provingTests", "coverage", "untestedFiles", "gold", "grade", "extraCodePrs", "hasReport", "reportDate", "cause", "seconds", "flaky", "removedTests", "untestedSource", "taskFile"].sort();
 
 /** Walks a rendered element tree (function components called, hooks-free ones only; HelpTip is not) and returns every element. */
 function elements(node: ReactNode, out: ReactElement[] = []): ReactElement[] {
@@ -655,7 +655,7 @@ describe("3. opening a row", () => {
 
   const base: TaskDetail = {
     id: "x", submissionId: "sub-x", slot: 1, validationStatus: "candidate", flags: [], problemStatement: "Spec", patch: "p", testPatch: "t", failToPass: [], passToPass: 0,
-    validation: null, workPrChoice: null, extraCodePrs: [], hasReport: true, reportDate: "2026-11-12T00:00:00Z", grade: null, scores: null, coverage: null, cause: null, causeReady: false, removedTests: 0,
+    validation: null, workPrChoice: null, extraCodePrs: [], hasReport: true, reportDate: "2026-11-12T00:00:00Z", grade: null, scores: null, coverage: null, cause: null, causeReady: false, removedTests: 0, taskFile: null,
   };
   const choice = { prNumber: 12, submittedPrNumber: 9, reason: "Code is in #12.", chosenBy: "ta-one@ucsc.edu", chosenAt: "2026-11-20T18:00:00Z" };
   const extras = [{ prNumber: 14, reason: "Timer part.", addedBy: "ta-one@ucsc.edu", addedAt: "2026-11-21T10:00:00Z" }];
@@ -753,7 +753,7 @@ describe("4. Consent column and counts (#449, three values since #452)", () => {
 
   it("the headings and their order (#452); Consent follows Who and sorts", () => {
     expect(COLUMNS.map((column) => column.label)).toEqual([
-      "Sprint", "Team", "Who", "Consent", "Task", "Status", "Cause", "Run time", "Coverage", "Final grade", "Score", "Gold check", "Include", "Repo", "Staff changes",
+      "Sprint", "Team", "Who", "Consent", "Task", "Task file", "Status", "Cause", "Run time", "Coverage", "Final grade", "Score", "Gold check", "Include", "Repo", "Staff changes",
     ]);
     expect(COLUMNS.find((column) => column.id === "consent")!.sort).toBe("consent");
   });
@@ -1567,5 +1567,64 @@ describe("9. coverage that could not be measured, and the tiles (#468)", () => {
     expect(tileCounts(sources, new Set(["u-yes"]), new Set(["cur-1", "cur-2"]))).toEqual({ sources: 4, instances: 3, consented: 3, candidate: 1, validated: 2, rejected: 1, validatedConsented: 1 });
     const rows = [row({ validationStatus: "validated", consent: "yes" }), row({ validationStatus: "validated", consent: "no" }), row({ validationStatus: "rejected", consent: "yes" })];
     expect(consentCounts(rows).consented).toBe(1);
+  });
+});
+
+// ---- 10. Task file size (#468) ----
+
+describe("10. task file size (#468)", () => {
+  it("counts top-level list items, not nested ones", () => {
+    expect(sectionItems("- one\n- two\n  - nested\n    - deeper\n- three")).toBe(3);
+    expect(sectionItems("1. one\n2) two\n   1. nested\n* star\n+ plus\n - one space in")).toBe(5);
+    expect(sectionItems("- [ ] a checkbox\n- [x] done")).toBe(2);
+  });
+
+  it("counts table body rows, not the header or the separator", () => {
+    expect(sectionItems("| # | Criterion |\n|---|---|\n| 1 | Beeps |\n| 2 | Stops |\n| 3 | Quiet |")).toBe(3);
+    expect(sectionItems("Criterion | Check\n:-- | --:\nBeeps | yes\nStops | yes")).toBe(2);
+    expect(sectionItems("Intro line.\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n- and a list item")).toBe(2);
+  });
+
+  it("a section of plain paragraphs is prose; an empty one is 0; nothing inside a code fence counts", () => {
+    expect(sectionItems("The kettle should beep.\n\nIt should stop after ten seconds.")).toBe("prose");
+    expect(sectionItems("   ")).toBe(0);
+    expect(sectionItems("```\n- not an item\n| a | b |\n|---|---|\n| 1 | 2 |\n```\nText.")).toBe("prose");
+  });
+
+  it("words are pieces holding a letter or digit, across all four sections", () => {
+    expect(wordCount("| # | Criterion |\n|---|---|\n| 1 | It beeps |")).toBe(4);
+    expect(taskFileCounts({ description: "Two words", specs: "- one spec", requirements: "", acceptanceCriteria: "Prose here." })).toEqual({ words: 6, criteria: "prose", specs: 1 });
+    expect(taskFileText({ words: 412, criteria: 6, specs: 4 })).toBe("412 words · 6 criteria · 4 specs");
+    expect(taskFileText({ words: 1, criteria: 1, specs: "prose" })).toBe("1 word · 1 criterion · specs in prose");
+    expect(taskFileText(null)).toBe("Not recorded");
+  });
+
+  it("the Task file column follows Task, sorts by words, longest first, none last", () => {
+    const ids = COLUMNS.map((column) => column.id);
+    expect(ids.indexOf("taskFile")).toBe(ids.indexOf("task") + 1);
+    expect(COLUMNS.find((column) => column.id === "taskFile")).toMatchObject({ sort: "taskFile", label: "Task file", help: "How long the task file is. A look-here number, not a quality score." });
+    const rows = [row({ id: "none" }), row({ id: "short", taskFile: { words: 5, criteria: 1, specs: 1 } }), row({ id: "long", taskFile: { words: 900, criteria: "prose", specs: 8 } })];
+    expect(nextTaskSort(null, "taskFile")).toEqual({ key: "taskFile", direction: "desc" });
+    expect(sortTaskRows(rows, { key: "taskFile", direction: "desc" }).map((item) => item.id)).toEqual(["long", "short", "none"]);
+    expect(sortTaskRows(rows, { key: "taskFile", direction: "asc" }).map((item) => item.id)).toEqual(["short", "long", "none"]);
+  });
+
+  it("the list and the opened row send the three numbers, never the task file's text", async () => {
+    const sub = state.tables.cse_assignment_submissions!.find((item) => item.id === "sub-ann-1")!;
+    const first = (sub.snapshot as { tasks: Array<Record<string, unknown>> }).tasks[0]!;
+    first.spec = { title: "Kettle alarm", description: "SECRET_DESCRIPTION the kettle beeps", specs: "- SECRET_SPEC one\n- two\n  - nested", requirements: "SECRET_REQUIREMENT", acceptanceCriteria: "| # | c |\n|---|---|\n| 1 | SECRET_CRITERION |" };
+    const response = await listRequest();
+    const raw = await response.text();
+    const one = (JSON.parse(raw) as { rows: TaskTableRow[] }).rows.find((item) => item.id === "src-1")!;
+    expect(one.taskFile).toEqual({ words: 12, criteria: 1, specs: 2 });
+    for (const text of ["SECRET_DESCRIPTION", "SECRET_SPEC", "SECRET_REQUIREMENT", "SECRET_CRITERION"]) expect(raw).not.toContain(text);
+    // A snapshot task with no stored sections (the fixture's others) reads as not recorded.
+    expect((JSON.parse(raw) as { rows: TaskTableRow[] }).rows.find((item) => item.id === "src-2")!.taskFile).toBeNull();
+    const detailResponse = await detailRequest("src-1");
+    const detailRaw = await detailResponse.text();
+    const open = (JSON.parse(detailRaw) as { task: TaskDetail }).task;
+    expect(open.taskFile).toEqual(one.taskFile);
+    for (const text of ["SECRET_DESCRIPTION", "SECRET_SPEC", "SECRET_REQUIREMENT", "SECRET_CRITERION"]) expect(detailRaw).not.toContain(text);
+    expect(renderToStaticMarkup(createElement(TaskDetailView, { detail: open }))).toContain("12 words · 1 criterion · 2 specs");
   });
 });

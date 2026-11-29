@@ -63,7 +63,15 @@ export type TaskTableRow = {
   flaky: number;
   /** How many tests the test patch removed (`counts.removed_by_test_patch`, #468); 0 when none or not recorded. */
   removedTests: number;
+  /** How long the task file is (#468), counted on the server from its stored sections; null when the snapshot has none. */
+  taskFile: TaskFileCounts | null;
 };
+
+/** A section's count of list items or table rows, or "prose" for a section written as plain paragraphs. */
+export type SectionCount = number | "prose";
+
+/** The three task-file numbers: words in all four sections, and the items of Acceptance criteria and of Specs. */
+export type TaskFileCounts = { words: number; criteria: SectionCount; specs: SectionCount };
 
 // ---- Plain words ----
 
@@ -131,6 +139,7 @@ export const TASK_TABLE_TEXT = {
     who: "Who",
     consent: "Consent",
     task: "Task",
+    taskFile: "Task file",
     status: "Status",
     cause: "Cause",
     runTime: "Run time",
@@ -150,6 +159,12 @@ export const TASK_TABLE_TEXT = {
   goldHelp: "Harbor is the format coding agents are run in. The gold check builds this task as a Harbor task and applies the student's own change. Passed means the task's tests pass there, so the task can be solved as packaged. Not run means it has not been tried yet. The Harbor download holds only tasks that passed.",
   scoreHelp: "How good the task is as a benchmark item. It is separate from the student's grade and never changes it. Not scored yet.",
   includeHelp: "Staff's decision to put the task in the benchmark or leave it out, with a reason. Not decided yet.",
+  taskFileHelp: "How long the task file is. A look-here number, not a quality score.",
+  taskFileWords: (count: number) => `${count} ${count === 1 ? "word" : "words"}`,
+  taskFileCriteria: (count: SectionCount) => count === "prose" ? "criteria in prose" : `${count} ${count === 1 ? "criterion" : "criteria"}`,
+  taskFileSpecs: (count: SectionCount) => count === "prose" ? "specs in prose" : `${count} ${count === 1 ? "spec" : "specs"}`,
+  taskFileHeading: "Task file",
+  noTaskFile: "Not recorded",
   runTimeHelp: "How long the validator took to run this task's tests, all runs added up, from its validated result. \"Not recorded\" means the task is not validated, or its result was written before run times were kept.",
   causeHelp: "Why a task that is not validated cannot be used, as staff found it. Set it in the opened row. It changes nothing else: not the status, not a grade, not a download. \"Not set\" in the filter finds the tasks still to look at.",
   notSet: "Not set",
@@ -639,6 +654,55 @@ export function teamName(fullName: string): string {
   return fullName.slice(fullName.indexOf("/") + 1);
 }
 
+// ---- Task file size (#468) ----
+
+const LIST_ITEM = /^ ?(?:[-*+]|\d+[.)])\s+\S/;
+const FENCE = /^\s*(?:```|~~~)/;
+const TABLE_SEPARATOR = /^\s*\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)*\|?\s*$/;
+const isTableLine = (line: string) => line.includes("|") && line.trim() !== "";
+
+/**
+ * How many items a task-file section has, by one rule: a top-level list item (a line starting with "-", "*", "+",
+ * "1." or "1)" at the left margin, at most one space in; a checkbox item counts) is one, and a table body row (a line
+ * with "|" after a header row and its "---" separator row) is one. Nested items (two or more spaces in) and the
+ * header row do not count, and nor does anything inside a code fence. A section with text but no item is "prose";
+ * an empty one is 0.
+ */
+export function sectionItems(text: string): SectionCount {
+  const lines = text.split(/\r?\n/);
+  let items = 0;
+  let fenced = false;
+  for (let index = 0; index < lines.length; index++) {
+    const line = lines[index]!;
+    if (FENCE.test(line)) { fenced = !fenced; continue; }
+    if (fenced) continue;
+    if (LIST_ITEM.test(line)) { items++; continue; }
+    if (isTableLine(line) && TABLE_SEPARATOR.test(lines[index + 1] ?? "") && !TABLE_SEPARATOR.test(line)) {
+      index += 2;
+      while (index < lines.length && isTableLine(lines[index]!)) { items++; index++; }
+      index--;
+    }
+  }
+  return items > 0 ? items : text.trim() ? "prose" : 0;
+}
+
+/** Words: whitespace-separated pieces holding a letter or a digit, so "|", "-" and "---" are not words. */
+export function wordCount(text: string): number {
+  return text.split(/\s+/).filter((piece) => /[\p{L}\p{N}]/u.test(piece)).length;
+}
+
+/** The task file's three numbers from its stored sections (TaskSpec): words in all four, criteria and specs by sectionItems. */
+export function taskFileCounts(sections: { description?: string | null; specs?: string | null; requirements?: string | null; acceptanceCriteria?: string | null }): TaskFileCounts {
+  const all = [sections.description, sections.specs, sections.requirements, sections.acceptanceCriteria].map((part) => part ?? "");
+  return { words: all.reduce((sum, part) => sum + wordCount(part), 0), criteria: sectionItems(sections.acceptanceCriteria ?? ""), specs: sectionItems(sections.specs ?? "") };
+}
+
+/** "412 words · 6 criteria · 4 specs", or "Not recorded" with no stored task file. */
+export function taskFileText(counts: TaskFileCounts | null): string {
+  if (!counts) return TASK_TABLE_TEXT.noTaskFile;
+  return [TASK_TABLE_TEXT.taskFileWords(counts.words), TASK_TABLE_TEXT.taskFileCriteria(counts.criteria), TASK_TABLE_TEXT.taskFileSpecs(counts.specs)].join(" · ");
+}
+
 // ---- Flags in plain words ----
 
 /** One sentence per flag a row can carry. A flag with no entry shows its name. */
@@ -736,13 +800,13 @@ export function teamOptions(rows: readonly TaskTableRow[]): string[] {
   return all.sort((a, b) => teamName(a).toLowerCase().localeCompare(teamName(b).toLowerCase()) || a.toLowerCase().localeCompare(b.toLowerCase()));
 }
 
-export type TaskSortKey = "assignment" | "team" | "who" | "consent" | "task" | "status" | "cause" | "runTime" | "coverage" | "gold" | "grade" | "staffChanges" | "repo";
+export type TaskSortKey = "assignment" | "team" | "who" | "consent" | "task" | "taskFile" | "status" | "cause" | "runTime" | "coverage" | "gold" | "grade" | "staffChanges" | "repo";
 export type TaskSort = { key: TaskSortKey; direction: "asc" | "desc" } | null;
 
-export const TASK_SORT_KEYS: readonly TaskSortKey[] = ["assignment", "team", "who", "consent", "task", "status", "cause", "runTime", "coverage", "gold", "grade", "staffChanges", "repo"];
+export const TASK_SORT_KEYS: readonly TaskSortKey[] = ["assignment", "team", "who", "consent", "task", "taskFile", "status", "cause", "runTime", "coverage", "gold", "grade", "staffChanges", "repo"];
 
 /** Numeric columns sort descending first, like the Submissions table's scores. */
-const NUMERIC_KEYS: readonly TaskSortKey[] = ["runTime", "coverage", "grade", "repo"];
+const NUMERIC_KEYS: readonly TaskSortKey[] = ["taskFile", "runTime", "coverage", "grade", "repo"];
 
 export function isNumericColumn(key: TaskSortKey): boolean {
   return NUMERIC_KEYS.includes(key);
@@ -756,6 +820,7 @@ function sortValue(row: TaskTableRow, key: TaskSortKey): string | number | null 
     // Yes, then No, then Not yet when ascending.
     case "consent": return row.consent === "yes" ? 0 : row.consent === "no" ? 1 : 2;
     case "task": return `${String(row.slot).padStart(2, "0")} ${taskCell(row).name.toLowerCase()}`;
+    case "taskFile": return row.taskFile ? row.taskFile.words : null;
     case "status": {
       // The box's order, then decided before last run before the capture's flags.
       const result = rowResult(row);
@@ -830,6 +895,8 @@ export type TaskDetail = {
   passToPass: number;
   /** How many tests the test patch removed (`validation_detail.counts.removed_by_test_patch`, #468); 0 when none or not recorded. */
   removedTests: number;
+  /** The task file's three numbers, as the list row has them (#468); null when the snapshot has no task file. */
+  taskFile: TaskFileCounts | null;
   validation: null | { validatedAt: string | null; repoSource: "github" | "snapshot" | null; untestedFiles: string[]; untestedSource?: TaskTableRow["untestedSource"] };
   /** The stored coverage run (`validation_detail.fix_coverage`), as the validator wrote it; null when there is none. */
   coverage: CoverageDetail | null;

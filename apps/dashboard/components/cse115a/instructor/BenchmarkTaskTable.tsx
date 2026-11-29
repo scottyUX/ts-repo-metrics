@@ -4,7 +4,7 @@ import Link from "next/link";
 import { Fragment, useEffect, useId, useMemo, useState, type ReactNode } from "react";
 import { REVIEW_TEXT, teamLink } from "@/lib/cse115a/reviewText";
 import {
-  assignmentOptions, runTimeText, CAUSE_NOTE_MAX, causeCell, causeLines, CAUSES, causeSplit, changedByStaffLines, consentCell, consentCounts, countSplit, showsCauseControl, coverageCell, coverageFileLine, coverageNotes, DEFAULT_FILTERS, flagText, goldCell,
+  assignmentOptions, runTimeText, taskFileText, CAUSE_NOTE_MAX, causeCell, causeLines, CAUSES, causeSplit, changedByStaffLines, consentCell, consentCounts, countSplit, showsCauseControl, coverageCell, coverageFileLine, coverageNotes, DEFAULT_FILTERS, flagText, goldCell,
   gradeBoxLines, gradeCell, longDate, matchesPeople, metricsHref, nextTaskSort, repoCell, repoSourceLine, reportDateText, reviewHref, scoreText, staffChangeLines,
   statusCell, statusHelpLines, summarize, untestedNote, TASK_TABLE_TEXT, taskCell, taskListLine, taskListRows, teamOptions, visibleRows, withStatus,
   type CauseDetail, type CauseFilter, type CauseKey, type Changed, type ConsentFilter, type Filters, type People, type StatusKey, type SummaryLine, type TaskDetail, type TaskGrade, type TaskSort, type TaskSortKey, type TaskTableRow,
@@ -39,6 +39,7 @@ export const COLUMNS: Column[] = [
   { id: "who", sort: "who", label: T.columns.who },
   { id: "consent", sort: "consent", label: T.columns.consent },
   { id: "task", sort: "task", label: T.columns.task },
+  { id: "taskFile", sort: "taskFile", label: T.columns.taskFile, help: T.taskFileHelp },
   { id: "status", sort: "status", label: T.columns.status, help: <StatusHelp /> },
   { id: "cause", sort: "cause", label: T.columns.cause, help: T.causeHelp },
   // #468: Flaky is folded into the Status cell's line, since the table is wider than the page at 1280 pixels.
@@ -252,6 +253,7 @@ export function TaskCells({ row, causeReady = true }: { row: TaskTableRow; cause
       </td>
       <td className={`whitespace-nowrap px-3 py-3${row.consent === "yes" ? "" : " text-muted-foreground"}`}>{consentCell(row.consent)}</td>
       <td className="px-3 py-3"><span className="font-medium">{task.slot}</span>{task.name ? <span className="block text-xs text-muted-foreground">{task.name}</span> : null}</td>
+      <td className={`px-3 py-3 text-xs tabular-nums${row.taskFile ? "" : " text-muted-foreground"}`}>{taskFileText(row.taskFile)}</td>
       <td className="px-3 py-3"><span>{status.label}</span>{status.detail ? <span className="block text-xs text-muted-foreground">{status.detail}</span> : null}</td>
       {causeReady ? <td className="px-3 py-3">{causeCell(row)}</td> : null}
       <td className={`whitespace-nowrap px-3 py-3 tabular-nums${row.seconds === null ? " text-muted-foreground" : ""}`}>{runTimeText(row.seconds)}</td>
@@ -473,6 +475,7 @@ export function TaskDetailView({ detail, raw = false, onRaw, causeUrl, onCause }
       <section className="space-y-1">
         <div className="flex flex-wrap items-center gap-2">
           <h4 className="font-medium">{T.spec}</h4>
+          <span className="text-xs text-muted-foreground tabular-nums">{taskFileText(detail.taskFile)}</span>
           {specTools}
           {detail.problemStatement ? (
             <FullScreenBox title={`${T.spec} · Task ${detail.slot}`} what="the spec" tools={specTools}>
@@ -597,7 +600,7 @@ export function BenchmarkTaskTable({ slug }: { slug: string }) {
       <TaskFilters rows={rows} filters={filters} onChange={setFilters} causeReady={causeReady} />
       <p className="text-sm text-muted-foreground" role="status">{T.showing(visible.length, rows.length)}</p>
       <div className="overflow-x-auto rounded-xl border border-border bg-card">
-        <table className="w-full min-w-[1650px] text-left text-sm">
+        <table className="w-full min-w-[1800px] text-left text-sm">
           <Header sort={sort} onSort={(key) => setSort((current) => nextTaskSort(current, key))} columns={columns} />
           <tbody className="divide-y divide-border">
             {rows.length === 0 ? <tr><td colSpan={columns.length} className="px-3 py-6 text-muted-foreground">{T.noTasks}</td></tr> : null}

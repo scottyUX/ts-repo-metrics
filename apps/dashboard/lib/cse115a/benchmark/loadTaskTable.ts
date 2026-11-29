@@ -7,7 +7,7 @@ import { RUBRIC } from "@/lib/cse115a/rubric";
 import { isTaskSlot, TASK_SLOTS } from "@/lib/cse115a/taskSlots";
 import { MAX_EXTRA_CODE_PRS } from "@/lib/cse115a/submissionSnapshot";
 import type { RepoReport } from "@/lib/reportTypes";
-import { gradeBoxes, isCauseKey, type CauseDetail, type CauseKey, type ConsentValue, type CoverageDetail, type CoverageFileDetail, type ExtraPrDetail, type ReportScore, type TaskDetail, type TaskGrade, type TaskTableRow } from "./taskTable";
+import { gradeBoxes, isCauseKey, taskFileCounts, type TaskFileCounts, type CauseDetail, type CauseKey, type ConsentValue, type CoverageDetail, type CoverageFileDetail, type ExtraPrDetail, type ReportScore, type TaskDetail, type TaskGrade, type TaskTableRow } from "./taskTable";
 
 // The two staff routes behind the Benchmark page's task table (#444, #445, #449). Both read; neither writes. The list
 // reads small columns and JSON paths only: never `problem_statement`, `patch` or `test_patch`, and never a diff. Since
@@ -81,13 +81,33 @@ async function chunked(ids: string[], query: (chunk: string[]) => TaskTableQuery
   return rows;
 }
 
-/** Per snapshot task position: its slot, task id, title, repository, and each extra PR's number. Small paths only. */
+/** The task file's four stored sections at one snapshot position (TaskSpec), for its three numbers (#468). Never sent. */
+export const specSectionPaths = (position: number, prefix = `spec_${position}`) => [
+  `${prefix}_desc:snapshot->tasks->${position - 1}->spec->>description`,
+  `${prefix}_specs:snapshot->tasks->${position - 1}->spec->>specs`,
+  `${prefix}_req:snapshot->tasks->${position - 1}->spec->>requirements`,
+  `${prefix}_ac:snapshot->tasks->${position - 1}->spec->>acceptanceCriteria`,
+];
+
+/** The three numbers from the sections specSectionPaths selected; null when the snapshot holds none of them. */
+export function taskFileFrom(row: Record<string, unknown> | null | undefined, prefix: string): TaskFileCounts | null {
+  if (!row) return null;
+  const read = (key: string) => typeof row[`${prefix}_${key}`] === "string" ? row[`${prefix}_${key}`] as string : null;
+  const sections = { description: read("desc"), specs: read("specs"), requirements: read("req"), acceptanceCriteria: read("ac") };
+  return Object.values(sections).some((part) => part !== null) ? taskFileCounts(sections) : null;
+}
+
+/**
+ * Per snapshot task position: its slot, task id, title, repository, each extra PR's number, and since #468 the task
+ * file's four sections, which the server counts and never sends. No diff.
+ */
 export const TASK_TABLE_SNAPSHOT_PATHS = TASK_SLOTS.map((position) => [
   `slot_${position}:snapshot->tasks->${position - 1}->slot`,
   `task_${position}:snapshot->tasks->${position - 1}->>taskId`,
   `title_${position}:snapshot->tasks->${position - 1}->spec->>title`,
   `repo_${position}:snapshot->tasks->${position - 1}->>repoFullName`,
   ...Array.from({ length: MAX_EXTRA_CODE_PRS }, (_, extra) => `extra_${position}_${extra}:snapshot->tasks->${position - 1}->extraCodePrs->${extra}->prNumber`),
+  ...specSectionPaths(position),
 ].join(",")).join(",");
 
 /** The task table's small columns of `cse_benchmark_tasks`: no spec, no patches, and the report's date, not the report. */
@@ -139,7 +159,7 @@ export function taskGradeFrom(row: Record<string, unknown>): TaskGrade {
   };
 }
 
-type SnapshotTask = { taskId: string | null; title: string | null; team: string | null; extraCodePrs: number };
+type SnapshotTask = { taskId: string | null; title: string | null; team: string | null; extraCodePrs: number; taskFile: TaskFileCounts | null };
 
 /** The snapshot task in each slot, from the paths TASK_TABLE_SNAPSHOT_PATHS selected. */
 export function snapshotTasksBySlot(row: Record<string, unknown>): Map<number, SnapshotTask> {
@@ -153,6 +173,7 @@ export function snapshotTasksBySlot(row: Record<string, unknown>): Map<number, S
       title: text(row[`title_${position}`]),
       team: teamLink(row[`repo_${position}`])?.fullName ?? null,
       extraCodePrs: extras.length,
+      taskFile: taskFileFrom(row, `spec_${position}`),
     });
   }
   return bySlot;
@@ -277,6 +298,7 @@ export async function loadTaskTable(db: TaskTableDb, courseId: string): Promise<
       seconds: num(task?.seconds),
       flaky: num(task?.flaky) ?? 0,
       removedTests: num(task?.removed) ?? 0,
+      taskFile: snapshot?.taskFile ?? null,
     };
   });
   // Newest submission first, then by assignment, email and slot, so the server's order is stable.
@@ -295,6 +317,7 @@ export function detailSnapshotPaths(position: number): string {
     `choice_reason:${base}->workPrChoice->>reason`,
     `choice_before:${base}->workPrChoice->before->prNumber`,
     `task_file_pr:${base}->taskFilePr->number`,
+    ...specSectionPaths(position, "spec"),
     ...Array.from({ length: MAX_EXTRA_CODE_PRS }, (_, extra) => [
       `extra_${extra}_pr:${base}->extraCodePrs->${extra}->prNumber`,
       `extra_${extra}_by:${base}->extraCodePrs->${extra}->>addedBy`,
@@ -387,6 +410,7 @@ export async function loadTaskDetail(db: TaskTableDb, courseId: string, sourceId
     failToPass: list(task.FAIL_TO_PASS).map(String),
     passToPass: list(task.PASS_TO_PASS).length,
     removedTests: num(task.removed) ?? 0,
+    taskFile: taskFileFrom(changes, "spec"),
     validation: validated ? { validatedAt: text(task.validated_at), repoSource, untestedFiles: list(task.untested).map(String), untestedSource: untestedSource(task.untested_source) } : null,
     coverage: coverageDetail(task.fix_coverage),
     workPrChoice: choicePr === null ? null : {
