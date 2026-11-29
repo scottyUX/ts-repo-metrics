@@ -6,6 +6,7 @@
 
 import { posix } from "node:path";
 import ts from "typescript";
+import { addedLines, mapLineThrough, patchBlocks } from "@/lib/cse115a/benchmark/validation/patchFiles";
 import { isCodeFile } from "@/lib/cse115a/benchmark/validation/untestedFiles";
 
 /**
@@ -83,42 +84,31 @@ export function fileLanguage(path: string): CoverageLanguage {
 /**
  * The post-fix line numbers of every `+` line of the patch, per changed code file. Deleted files
  * and non-code files are left out, as `changedFilesInPatch` and `isCodeFile` do; a file the patch
- * renames without edits, or only deletes lines from, is listed with no lines.
+ * renames without edits, or only deletes lines from, is listed with no lines. A file several blocks
+ * change (a row built from several PRs, #466) gets its final lines: the lines an earlier block added
+ * are carried through each later block's hunks (dropped where it removes them), then the later
+ * block's own `+` lines are added. A file a later block deletes is left out.
  */
 export function changedLinesInPatch(patch: string): Map<string, number[]> {
-  const out = new Map<string, number[]>();
-  for (const block of patch.split(/^(?=diff --git )/m)) {
-    if (!block.startsWith("diff --git ") || /^deleted file mode /m.test(block)) continue;
-    let path: string | null = null;
-    let renamed: string | null = null;
-    const lines: number[] = [];
-    let next = 0;
-    let oldLeft = 0;
-    let newLeft = 0;
-    for (const line of block.split("\n")) {
-      if (oldLeft > 0 || newLeft > 0) {
-        if (line.startsWith("+")) { lines.push(next++); newLeft--; }
-        else if (line.startsWith("-")) oldLeft--;
-        else if (line.startsWith("\\")) continue;
-        // A context line; some tools strip the leading space of an empty one.
-        else { next++; oldLeft--; newLeft--; }
-        continue;
-      }
-      const hunk = /^@@ -\d+(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/.exec(line);
-      if (hunk) {
-        oldLeft = hunk[1] === undefined ? 1 : Number(hunk[1]);
-        next = Number(hunk[2]);
-        newLeft = hunk[3] === undefined ? 1 : Number(hunk[3]);
-      } else if (line.startsWith("+++ ")) {
-        const target = line.slice(4).split("\t")[0].trim();
-        if (target !== "/dev/null") path = target.startsWith("b/") ? target.slice(2) : target;
-      } else if (line.startsWith("rename to ")) {
-        renamed = line.slice("rename to ".length).trim();
-      }
+  const all = new Map<string, number[]>();
+  for (const block of patchBlocks(patch)) {
+    if (!block.text.startsWith("diff --git ")) continue;
+    if (block.deleted) {
+      if (block.oldPath) all.delete(block.oldPath);
+      continue;
     }
-    const file = path ?? renamed;
-    if (file && isCodeFile(file)) out.set(file, [...(out.get(file) ?? []), ...lines]);
+    const path = block.newPath;
+    const renamed = block.oldPath !== null && block.oldPath !== path;
+    // A block that changes no content and no name (a mode change, a binary file) adds no lines.
+    if (!path || (!block.written && !renamed)) continue;
+    const before = block.added ? undefined : all.get(block.oldPath ?? path);
+    if (renamed) all.delete(block.oldPath!);
+    const carried = (before ?? []).map((n) => mapLineThrough(block.text, n)).filter((n): n is number => n !== null);
+    const lines = before ? [...new Set([...carried, ...addedLines(block.text)])].sort((a, b) => a - b) : addedLines(block.text);
+    all.set(path, lines);
   }
+  const out = new Map<string, number[]>();
+  for (const [file, lines] of all) if (isCodeFile(file)) out.set(file, lines);
   return out;
 }
 

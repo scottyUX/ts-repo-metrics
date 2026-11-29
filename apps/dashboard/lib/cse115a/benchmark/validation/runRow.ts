@@ -14,6 +14,7 @@ import { detectEnvironment, envLanguage, packageExists, suiteLabel, type Environ
 import { DockerSuiteRunner, type State, type SuiteRunner } from "@/lib/cse115a/benchmark/validation/runner";
 import { measureFixCoverage } from "@/lib/cse115a/benchmark/validation/coverageRun";
 import { unavailableCoverage, withFixCoverage, type FixCoverage } from "@/lib/cse115a/benchmark/validation/fixCoverage";
+import { applySteps } from "@/lib/cse115a/benchmark/validation/patchFiles";
 import { untestedFiles } from "@/lib/cse115a/benchmark/validation/untestedFiles";
 import {
   changedFilesInPatch, fileOfTestId, filesInPatch, modifiedAcrossFiles, suitePlan, unsupportedResult, validateTask, withRebuild,
@@ -266,10 +267,13 @@ export async function withPatchedWorktree<T>(repoDir: string, base: string, patc
   const patchFile = join(tmpdir(), `hecate-patch-${process.pid}-${Date.now()}.diff`);
   try {
     await run("git", ["worktree", "add", "--detach", "--quiet", worktree, base], repoDir);
+    // A patch in which a file repeats (a row built from several PRs, #466) is applied in steps (applySteps).
     for (const patch of patches) {
       if (!patch.trim()) continue;
-      await writeFile(patchFile, patch);
-      await run("git", ["apply", "--whitespace=nowarn", patchFile], worktree);
+      for (const step of applySteps(patch)) {
+        await writeFile(patchFile, step);
+        await run("git", ["apply", "--whitespace=nowarn", patchFile], worktree);
+      }
     }
     return await fn(worktree);
   } finally {

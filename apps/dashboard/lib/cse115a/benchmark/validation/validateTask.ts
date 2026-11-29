@@ -9,6 +9,7 @@ import { envLanguage, installPlan, suiteLabel, type Environment, type NodeSource
 import { containerScript, InstallError, runThreeStates, SuiteCollisionError, type RunPlan, type State, type SuiteRunner, type ThreeStates } from "@/lib/cse115a/benchmark/validation/runner";
 import type { FixCoverage, UntestedSource } from "@/lib/cse115a/benchmark/validation/fixCoverage";
 import { harborEnvFrom, type HarborEnv, type HarborGold } from "@/lib/cse115a/benchmark/validation/harbor";
+import { patchFiles } from "@/lib/cse115a/benchmark/validation/patchFiles";
 import type { RebuildProvenance } from "@/lib/cse115a/benchmark/validation/rebuildRow";
 import { loadFailureId, modifiedTests, unmatchedStaticIds } from "@/lib/cse115a/benchmark/validation/testIds";
 import { untestedFiles, type ReadFile } from "@/lib/cse115a/benchmark/validation/untestedFiles";
@@ -39,45 +40,29 @@ export function withRebuild<T extends { rebuild?: RebuildRecord }>(result: T, ro
   return { ...result, rebuild: { ...row.rebuild, base_commit: row.base_commit, patch: row.patch, test_patch: row.test_patch } };
 }
 
-/** Files whose "after" side a unified diff writes (`+++ b/<path>`); deleted files are left out. */
+/**
+ * Files whose "after" side the patch writes (`+++ b/<path>`), once each, in the order they first appear; files the
+ * patch leaves deleted are left out. A file several blocks write (a row built from several PRs, #466) is listed once;
+ * one added and then deleted is not listed (patchFiles).
+ */
 export function filesInPatch(patch: string): string[] {
-  const files: string[] = [];
-  for (const line of patch.split("\n")) {
-    if (!line.startsWith("+++ ")) continue;
-    const target = line.slice(4).split("\t")[0].trim();
-    if (target === "/dev/null") continue;
-    files.push(target.startsWith("b/") ? target.slice(2) : target);
-  }
-  return files;
+  return patchFiles(patch).filter((file) => file.status !== "deleted" && file.written).map((file) => file.path);
 }
 
 /**
- * Files the patch adds or modifies, by their new path; deletions are left out. `filesInPatch` reads
- * the `+++` lines, which a pure rename (no content change) does not have, so such a block's
- * `rename to` path is added here.
+ * Files the patch adds or modifies, by their final path; deletions are left out. `filesInPatch` reads the `+++`
+ * lines, which a pure rename (no content change) does not have, so such a file's `rename to` path is listed here.
  */
 export function changedFilesInPatch(patch: string): string[] {
-  const files: string[] = [];
-  for (const block of patch.split(/^(?=diff --git )/m)) {
-    const written = filesInPatch(block);
-    if (written.length) files.push(...written);
-    else if (!/^deleted file mode /m.test(block)) {
-      const renamed = /^rename to (.+)$/m.exec(block);
-      if (renamed) files.push(renamed[1].trim());
-    }
-  }
-  return [...new Set(files)];
+  return patchFiles(patch).filter((file) => file.status !== "deleted" && file.changed).map((file) => file.path);
 }
 
-/** Files the patch deletes (`deleted file mode`), by their old path. A rename is not a deletion. */
+/**
+ * Files the patch deletes (`deleted file mode`), by their old path, when they are gone at the end and were there at the
+ * base. A rename is not a deletion, and nor is a file one block adds and a later one deletes.
+ */
 export function deletedFilesInPatch(patch: string): string[] {
-  const files: string[] = [];
-  for (const block of patch.split(/^(?=diff --git )/m)) {
-    if (!/^deleted file mode /m.test(block)) continue;
-    const old = /^--- (.+)$/m.exec(block)?.[1].split("\t")[0].trim();
-    if (old && old !== "/dev/null") files.push(old.startsWith("a/") ? old.slice(2) : old);
-  }
-  return [...new Set(files)];
+  return patchFiles(patch).filter((file) => file.status === "deleted").map((file) => file.path);
 }
 
 /** The file part of a test id (`file::describe > test` → `file`). */
