@@ -44,6 +44,8 @@ export type TaskTableRow = {
   provingTests: number;
   coverage: { status: "measured" | "partial" | "unavailable"; covered: number; executable: number } | null;
   untestedFiles: number;
+  /** How `untested_files` was made (`validation_detail.untested_files_source`); null when not recorded. */
+  untestedSource: "coverage" | "imports" | "mixed" | null;
   gold: "passed" | "failed" | "skipped" | null;
   /** effectiveTotal and each box's final points; null when the task has no grade yet. */
   grade: TaskGrade | null;
@@ -83,7 +85,6 @@ export const TASK_TABLE_TEXT = {
   lastRun: (label: string) => `No result yet · last run: ${label}`,
   notAcceptedHelp: "Staff wrote this result back as the validator's decision.",
   lastRunHelp: "The validator's last run of the task ended this way. The task is still waiting for a result.",
-  tilesNote: "The tiles above count every captured task, older attempts included. The results and the table below count current attempts only.",
   consentCountsNote: "A download holds a validated task only when its student consented.",
   validatedConsented: (count: number) => `Validated and consented: ${count}`,
   validatedNotConsented: (count: number) => `Validated, not consented: ${count}`,
@@ -167,6 +168,7 @@ export const TASK_TABLE_TEXT = {
   coverageLines: (covered: number, executable: number) => `${covered} of ${executable} changed lines`,
   partial: "partly measured",
   untestedFiles: (count: number) => `${count} untested ${count === 1 ? "file" : "files"}`,
+  untestedByImports: (count: number) => `${count} untested ${count === 1 ? "file" : "files"}, from the import check`,
   goldPassed: "Passed",
   goldFailed: "Failed",
   goldNotRun: "Not run",
@@ -216,6 +218,7 @@ export const TASK_TABLE_TEXT = {
   repoFromUnknown: "Where the validator read the repository from was not recorded.",
   untestedHeading: "Changed code files the proving tests do not run",
   noUntested: "None.",
+  untestedFromImports: "The coverage run could not measure this task, so this list comes from the import check: a changed file no proving test file imports.",
   changedHeading: "Changed by staff",
   chosenLine: (chosen: number, submitted: number) => `Staff chose PR #${chosen} for this task's code. The submitted PR #${submitted} is kept as the task-file PR.`,
   extraLine: (pr: number) => `Staff added PR #${pr} as more of this task's code.`,
@@ -557,11 +560,19 @@ export function coveragePercent(row: Pick<TaskTableRow, "coverage">): number | n
   return Math.round((coverage.covered / coverage.executable) * 100);
 }
 
-/** The Coverage cell's lines. */
+/**
+ * The Coverage cell's lines. A coverage run that could not measure the task (`unavailable`) reads "Not measured", like
+ * no run, and sorts with the rows that have no value (#468). Its untested files are shown only when they came from
+ * the import check, and then say so; a count from the coverage run's own zeros is not shown.
+ */
 export function coverageCell(row: TaskTableRow): { main: string; detail: string | null; untested: string | null } {
-  const untested = row.untestedFiles > 0 ? TASK_TABLE_TEXT.untestedFiles(row.untestedFiles) : null;
   const coverage = row.coverage;
-  if (!coverage || coverage.status === "unavailable") return { main: TASK_TABLE_TEXT.notMeasured, detail: null, untested };
+  if (coverage?.status === "unavailable") {
+    const fromImports = row.untestedFiles > 0 && (row.untestedSource === "imports" || row.untestedSource === null);
+    return { main: TASK_TABLE_TEXT.notMeasured, detail: null, untested: fromImports ? TASK_TABLE_TEXT.untestedByImports(row.untestedFiles) : null };
+  }
+  const untested = row.untestedFiles > 0 ? TASK_TABLE_TEXT.untestedFiles(row.untestedFiles) : null;
+  if (!coverage) return { main: TASK_TABLE_TEXT.notMeasured, detail: null, untested };
   if (coverage.executable <= 0) return { main: TASK_TABLE_TEXT.noRunnableLines, detail: null, untested };
   const lines = TASK_TABLE_TEXT.coverageLines(coverage.covered, coverage.executable);
   return { main: `${coveragePercent(row)}%`, detail: coverage.status === "partial" ? `${lines}, ${TASK_TABLE_TEXT.partial}` : lines, untested };
@@ -819,7 +830,7 @@ export type TaskDetail = {
   passToPass: number;
   /** How many tests the test patch removed (`validation_detail.counts.removed_by_test_patch`, #468); 0 when none or not recorded. */
   removedTests: number;
-  validation: null | { validatedAt: string | null; repoSource: "github" | "snapshot" | null; untestedFiles: string[] };
+  validation: null | { validatedAt: string | null; repoSource: "github" | "snapshot" | null; untestedFiles: string[]; untestedSource?: TaskTableRow["untestedSource"] };
   /** The stored coverage run (`validation_detail.fix_coverage`), as the validator wrote it; null when there is none. */
   coverage: CoverageDetail | null;
   workPrChoice: null | { prNumber: number; submittedPrNumber: number; reason: string; chosenBy: string; chosenAt: string };
@@ -925,6 +936,12 @@ export function changedByStaffLines(detail: Pick<TaskDetail, "workPrChoice" | "e
   }
   if (detail.extraCodePrs.length) blocks.push({ kind: "note", lines: [TASK_TABLE_TEXT.extraNote] });
   return blocks;
+}
+
+/** The note under the untested files of a task whose coverage run could not measure it: the list is the import check's (#468). */
+export function untestedNote(detail: Pick<TaskDetail, "validation" | "coverage">): string | null {
+  if (detail.coverage?.status !== "unavailable" || !detail.validation?.untestedFiles.length) return null;
+  return detail.validation.untestedSource === "coverage" || detail.validation.untestedSource === "mixed" ? null : TASK_TABLE_TEXT.untestedFromImports;
 }
 
 /** The validated block's repository line. */

@@ -4,12 +4,12 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { BenchmarkTaskTable } from "./BenchmarkTaskTable";
 import { RepoCopies } from "./RepoCopies";
-import { TASK_TABLE_TEXT } from "@/lib/cse115a/benchmark/taskTable";
 import { fetchJson, type StaffCourse } from "./shared";
 
 type Summary = {
   course: StaffCourse;
-  counts: { sources: number; instances: number; candidate: number; validated: number; rejected: number; consented: number; flagged: number };
+  /** Current attempts only (#468), as the summary box and the table count them. */
+  counts: { sources: number; instances: number; candidate: number; validated: number; rejected: number; consented: number; validatedConsented: number };
   exportEnabled: boolean;
 };
 type ConsentTotals = { enrolled: number; yes: number; no: number; notAnswered: number };
@@ -40,7 +40,7 @@ export function BenchmarkPanel({ slug }: { slug: string }) {
   const harborUrl = `/api/cse115a/instructor/courses/${encodeURIComponent(slug)}/benchmark-harbor.zip`;
   const stats: Array<[string, number]> = [
     ["Captured tasks", counts.sources], ["Unique instances", counts.instances], ["Consented", counts.consented],
-    ["Candidate", counts.candidate], ["Validated", counts.validated], ["Rejected", counts.rejected], ["Flagged", counts.flagged],
+    ["Candidate", counts.candidate], ["Validated", counts.validated], ["Rejected", counts.rejected], ["Validated and consented", counts.validatedConsented],
   ];
 
   return (
@@ -59,7 +59,6 @@ export function BenchmarkPanel({ slug }: { slug: string }) {
           </div>
         ))}
       </dl>
-      <p className="text-sm text-muted-foreground">{TASK_TABLE_TEXT.tilesNote}</p>
       <p className="text-sm text-muted-foreground">{consentTotals ? consentTotalsLine(consentTotals) : consentTotalsError ? `Research consent totals: ${consentTotalsError}` : "Research consent totals: loading…"}</p>
       {!summary.exportEnabled ? <p className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-sm">Export is off while CONSENT_APPROVED is false in lib/cse115a/consent.ts. Tasks are still captured, with personal information removed.</p> : null}
       <div className={`flex flex-wrap gap-3 ${summary.exportEnabled ? "" : "pointer-events-none opacity-50"}`} aria-disabled={!summary.exportEnabled}>

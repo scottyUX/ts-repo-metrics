@@ -97,6 +97,7 @@ export const TASK_TABLE_TASK_COLUMNS = [
   "cov_covered:validation_detail->fix_coverage->lines_covered",
   "cov_executable:validation_detail->fix_coverage->lines_executable",
   "untested:validation_detail->untested_files",
+  "untested_source:validation_detail->>untested_files_source",
   "seconds:validation_detail->seconds",
   "flaky:validation_detail->counts->flaky",
   "removed:validation_detail->counts->removed_by_test_patch",
@@ -197,6 +198,10 @@ export function coverageDetail(value: unknown): CoverageDetail | null {
   };
 }
 
+function untestedSource(value: unknown): TaskTableRow["untestedSource"] {
+  return value === "coverage" || value === "imports" || value === "mixed" ? value : null;
+}
+
 function status(value: unknown): TaskTableRow["validationStatus"] {
   return value === "validated" || value === "rejected" ? value : "candidate";
 }
@@ -261,6 +266,7 @@ export async function loadTaskTable(db: TaskTableDb, courseId: string): Promise<
         ? { status: coverageStatus, covered: num(task?.cov_covered) ?? 0, executable: num(task?.cov_executable) ?? 0 }
         : null,
       untestedFiles: list(task?.untested).length,
+      untestedSource: untestedSource(task?.untested_source),
       gold: task?.gold === "passed" || task?.gold === "failed" || task?.gold === "skipped" ? task.gold : null,
       grade: grade ? taskGradeFrom(grade) : null,
       extraCodePrs: snapshot?.extraCodePrs ?? 0,
@@ -307,6 +313,7 @@ export const TASK_DETAIL_TASK_COLUMNS = [
   "validated_at:validation_detail->>validated_at",
   "repo_source:validation_detail->>repo_source",
   "untested:validation_detail->untested_files",
+  "untested_source:validation_detail->>untested_files_source",
   "fix_coverage:validation_detail->fix_coverage",
   "removed:validation_detail->counts->removed_by_test_patch",
   "report_files:repo_metrics->filesAnalyzed",
@@ -380,7 +387,7 @@ export async function loadTaskDetail(db: TaskTableDb, courseId: string, sourceId
     failToPass: list(task.FAIL_TO_PASS).map(String),
     passToPass: list(task.PASS_TO_PASS).length,
     removedTests: num(task.removed) ?? 0,
-    validation: validated ? { validatedAt: text(task.validated_at), repoSource, untestedFiles: list(task.untested).map(String) } : null,
+    validation: validated ? { validatedAt: text(task.validated_at), repoSource, untestedFiles: list(task.untested).map(String), untestedSource: untestedSource(task.untested_source) } : null,
     coverage: coverageDetail(task.fix_coverage),
     workPrChoice: choicePr === null ? null : {
       prNumber: choicePr,

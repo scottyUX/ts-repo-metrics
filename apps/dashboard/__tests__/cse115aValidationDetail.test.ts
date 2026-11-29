@@ -111,6 +111,13 @@ describe("validation_detail write-back", () => {
     expect(detailNote(detail)).toBe("detail: no coverage");
   });
 
+  it("2c. a coverage run that could not measure the task reads coverage unavailable, not 0/N files, 0/0 lines (#468)", () => {
+    const detail = validationDetail({ ...validated, fix_coverage: { ...coverage, status: "unavailable", reason: "no report", files: [], files_run: 0, lines_covered: 0, lines_executable: 0 } })!;
+    expect(detailNote(detail)).toBe("detail: coverage unavailable");
+    // The stored data is unchanged: the run is still written whole.
+    expect(detail.fix_coverage?.files_changed).toBe(1);
+  });
+
   it("2b. the run time is the batch summary's seconds, and the tests the test patch removed are counted (#468)", () => {
     const timed: ValidationResult = { ...validated, timings: { r0: 61_400, r1: 30_000, r2: 33_900 }, removed_by_test_patch: ["a::old", "a::renamed"] };
     const detail = validationDetail(timed)!;

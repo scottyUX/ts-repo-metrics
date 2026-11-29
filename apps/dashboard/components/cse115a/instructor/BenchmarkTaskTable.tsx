@@ -6,7 +6,7 @@ import { REVIEW_TEXT, teamLink } from "@/lib/cse115a/reviewText";
 import {
   assignmentOptions, runTimeText, CAUSE_NOTE_MAX, causeCell, causeLines, CAUSES, causeSplit, changedByStaffLines, consentCell, consentCounts, countSplit, showsCauseControl, coverageCell, coverageFileLine, coverageNotes, DEFAULT_FILTERS, flagText, goldCell,
   gradeBoxLines, gradeCell, longDate, matchesPeople, metricsHref, nextTaskSort, repoCell, repoSourceLine, reportDateText, reviewHref, scoreText, staffChangeLines,
-  statusCell, statusHelpLines, summarize, TASK_TABLE_TEXT, taskCell, taskListLine, taskListRows, teamOptions, visibleRows, withStatus,
+  statusCell, statusHelpLines, summarize, untestedNote, TASK_TABLE_TEXT, taskCell, taskListLine, taskListRows, teamOptions, visibleRows, withStatus,
   type CauseDetail, type CauseFilter, type CauseKey, type Changed, type ConsentFilter, type Filters, type People, type StatusKey, type SummaryLine, type TaskDetail, type TaskGrade, type TaskSort, type TaskSortKey, type TaskTableRow,
 } from "@/lib/cse115a/benchmark/taskTable";
 import { FullScreenBox } from "./FullScreenBox";
@@ -500,6 +500,7 @@ export function TaskDetailView({ detail, raw = false, onRaw, causeUrl, onCause }
           <p>{repoSourceLine(detail.validation.repoSource)}</p>
           <p className="mt-2 font-medium">{T.untestedHeading}</p>
           {detail.validation.untestedFiles.length ? <ul className="list-disc pl-5 font-mono text-xs">{detail.validation.untestedFiles.map((file) => <li key={file}>{file}</li>)}</ul> : <p className="text-muted-foreground">{T.noUntested}</p>}
+          {untestedNote(detail) ? <p className="mt-1 text-xs text-muted-foreground">{untestedNote(detail)}</p> : null}
         </section>
       ) : null}
     </div>

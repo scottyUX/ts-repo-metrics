@@ -11,7 +11,7 @@ import { createElement, isValidElement, type ReactElement, type ReactNode } from
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
-  runTimeText, CAUSE_NOTE_MAX, causeCell, causeLabel, causeLines, CAUSES, causeSplit, isCauseKey, matchesCause, showsCauseControl,
+  untestedNote, runTimeText, CAUSE_NOTE_MAX, causeCell, causeLabel, causeLines, CAUSES, causeSplit, isCauseKey, matchesCause, showsCauseControl,
   ATTEMPT_FLAG_PREFIX, changedByStaffLines, consentCell, countSplit, coverageFileLine, coverageNotes, matchesPeople, taskListLine, taskListRows, type CoverageDetail, type StatusKey, consentCounts, coverageCell, DEFAULT_FILTERS, FLAG_TEXT, flagText, goldCell, gradeBoxes, gradeBoxLines, gradeCell,
   matchesFilters, nextTaskSort, REASON_FLAG_PREFIX, REASON_RESULT, repoCell, reportDateText, RESULTS, sortTaskRows, staffChangeLines, statusCell, statusHelpLines,
   statusKey, summarize, TASK_SORT_KEYS, TASK_TABLE_TEXT, taskCell, visibleRows, withStatus,
@@ -19,6 +19,7 @@ import {
 } from "@/lib/cse115a/benchmark/taskTable";
 import { buildOverviewScoreStrip } from "@/lib/buildOverviewCards";
 import { CONSENT_VERSION } from "@/lib/cse115a/consent";
+import { tileCounts } from "@/lib/cse115a/benchmark/loadCourseBenchmark";
 import { coverageDetail, REPORT_SCORE_IDS, reportScores, TASK_TABLE_CONSENT_COLUMNS, TASK_TABLE_TABLES } from "@/lib/cse115a/benchmark/loadTaskTable";
 import type { RepoReport } from "@/lib/reportTypes";
 import { ATTEMPT_FLAG_PREFIX as WRITEBACK_ATTEMPT_PREFIX, REASON_FLAG_PREFIX as WRITEBACK_REASON_PREFIX } from "@/lib/cse115a/benchmark/validation/writeback";
@@ -215,7 +216,7 @@ async function detail(id: string): Promise<TaskDetail> {
 function row(patch: Partial<TaskTableRow> = {}): TaskTableRow {
   return {
     id: "r", submissionId: "s", assignment: 1, slot: 1, team: "kettle-co/kettle-app", email: "ann.example@ucsc.edu", staff: false, consent: "not_yet", taskId: "US-1-T-1", title: "Kettle alarm",
-    validationStatus: "candidate", flags: [], provingTests: 0, coverage: null, untestedFiles: 0, gold: null, grade: null, extraCodePrs: 0, hasReport: false, reportDate: null, cause: null, seconds: null, flaky: 0, removedTests: 0,
+    validationStatus: "candidate", flags: [], provingTests: 0, coverage: null, untestedFiles: 0, gold: null, grade: null, extraCodePrs: 0, hasReport: false, reportDate: null, cause: null, seconds: null, flaky: 0, removedTests: 0, untestedSource: null,
     ...patch,
   };
 }
@@ -227,7 +228,7 @@ function allKeys(value: unknown, keys: string[] = []): string[] {
   return keys;
 }
 
-const ROW_KEYS = ["id", "submissionId", "assignment", "slot", "team", "email", "staff", "consent", "taskId", "title", "validationStatus", "flags", "provingTests", "coverage", "untestedFiles", "gold", "grade", "extraCodePrs", "hasReport", "reportDate", "cause", "seconds", "flaky", "removedTests"].sort();
+const ROW_KEYS = ["id", "submissionId", "assignment", "slot", "team", "email", "staff", "consent", "taskId", "title", "validationStatus", "flags", "provingTests", "coverage", "untestedFiles", "gold", "grade", "extraCodePrs", "hasReport", "reportDate", "cause", "seconds", "flaky", "removedTests", "untestedSource"].sort();
 
 /** Walks a rendered element tree (function components called, hooks-free ones only; HelpTip is not) and returns every element. */
 function elements(node: ReactNode, out: ReactElement[] = []): ReactElement[] {
@@ -316,11 +317,13 @@ describe("1. summary of validation results", () => {
     expect(markup).toContain("Total: 2 tasks (students only)");
   });
 
-  it("the tiles stay and the panel says they count older attempts too", () => {
+  it("the tiles count current attempts like the box (#468): no note to explain a difference, and Validated and consented in place of Flagged", () => {
     const panel = readFileSync(path.resolve(__dirname, "../components/cse115a/instructor/BenchmarkPanel.tsx"), "utf8");
     expect(panel).toContain("[\"Captured tasks\", counts.sources], [\"Unique instances\", counts.instances], [\"Consented\", counts.consented]");
-    expect(panel).toContain("{TASK_TABLE_TEXT.tilesNote}");
-    expect(TASK_TABLE_TEXT.tilesNote).toBe("The tiles above count every captured task, older attempts included. The results and the table below count current attempts only.");
+    expect(panel).toContain("[\"Validated and consented\", counts.validatedConsented]");
+    expect(panel).not.toContain("Flagged");
+    expect(panel).not.toContain("tilesNote");
+    expect("tilesNote" in TASK_TABLE_TEXT).toBe(false);
   });
 });
 
@@ -563,7 +566,7 @@ describe("3. opening a row", () => {
     expect(task.testPatch).toBe(stored.test_patch);
     expect(task.failToPass).toEqual(["test/kettle.test.ts > beeps", "test/kettle.test.ts > stops"]);
     expect(task.passToPass).toBe(3);
-    expect(task.validation).toEqual({ validatedAt: "2026-11-18T09:30:00Z", repoSource: "snapshot", untestedFiles: ["src/timer.ts", "src/led.ts"] });
+    expect(task.validation).toEqual({ validatedAt: "2026-11-18T09:30:00Z", repoSource: "snapshot", untestedFiles: ["src/timer.ts", "src/led.ts"], untestedSource: "coverage" });
     expect(task.workPrChoice).toEqual({ prNumber: 12, submittedPrNumber: 9, reason: "The code was merged in PR #12.", chosenBy: "ta-one@ucsc.edu", chosenAt: "2026-11-20T18:00:00Z" });
     expect(task.extraCodePrs).toEqual([
       { prNumber: 14, reason: "Part of the timer.", addedBy: "ta-one@ucsc.edu", addedAt: "2026-11-21T10:00:00Z" },
@@ -1511,5 +1514,58 @@ describe("8. run time, flaky and removed tests (#468)", () => {
     expect(markup).toContain("The test patch removed 1 test that passed before. They are not counted as broken.");
     expect(renderToStaticMarkup(createElement(TestsSection, { detail: { ...open, removedTests: 0 } }))).not.toContain("The test patch removed");
     expect(TASK_TABLE_TEXT.removedLine(2)).toBe("The test patch removed 2 tests that passed before. They are not counted as broken.");
+  });
+});
+
+// ---- 9. Three small faults (#468) ----
+
+describe("9. coverage that could not be measured, and the tiles (#468)", () => {
+  const unavailable = { status: "unavailable" as const, covered: 0, executable: 0 };
+
+  it("an unavailable run reads Not measured and sorts with the rows that have no value", () => {
+    expect(coverageCell(row({ coverage: unavailable }))).toEqual({ main: "Not measured", detail: null, untested: null });
+    const rows = [row({ id: "u", coverage: unavailable }), row({ id: "m", coverage: { status: "measured", covered: 0, executable: 4 } }), row({ id: "n" })];
+    expect(sortTaskRows(rows, { key: "coverage", direction: "desc" }).map((item) => item.id)).toEqual(["m", "u", "n"]);
+    expect(sortTaskRows(rows, { key: "coverage", direction: "asc" }).map((item) => item.id)).toEqual(["m", "u", "n"]);
+  });
+
+  it("its untested files show only when the import check found them, and say so", () => {
+    expect(coverageCell(row({ coverage: unavailable, untestedFiles: 3, untestedSource: "imports" })).untested).toBe("3 untested files, from the import check");
+    expect(coverageCell(row({ coverage: unavailable, untestedFiles: 1, untestedSource: null })).untested).toBe("1 untested file, from the import check");
+    expect(coverageCell(row({ coverage: unavailable, untestedFiles: 2, untestedSource: "coverage" })).untested).toBeNull();
+    // A measured run keeps its plain line.
+    expect(coverageCell(row({ coverage: { status: "measured", covered: 1, executable: 2 }, untestedFiles: 2, untestedSource: "coverage" })).untested).toBe("2 untested files");
+  });
+
+  it("the opened row says the run could not measure the task, with its reason, and where the untested list came from", () => {
+    const run: CoverageDetail = { status: "unavailable", reason: "no proving test file to run", files: [], filesChanged: 3, filesRun: 0, linesCovered: 0, linesExecutable: 0 };
+    expect(coverageNotes(run)).toEqual(["The coverage run could not measure this task.", "The coverage run says: no proving test file to run"]);
+    const validation = { validatedAt: null, repoSource: null, untestedFiles: ["src/a.ts"], untestedSource: "imports" as const };
+    expect(untestedNote({ coverage: run, validation })).toBe(TASK_TABLE_TEXT.untestedFromImports);
+    expect(untestedNote({ coverage: run, validation: { ...validation, untestedFiles: [] } })).toBeNull();
+    expect(untestedNote({ coverage: { ...run, status: "measured" }, validation })).toBeNull();
+  });
+
+  it("the list reads where the untested files came from", async () => {
+    const task = state.tables.cse_benchmark_tasks!.find((item) => item.instance_id === "kettle-co__kettle-app-US-1-T-1")!;
+    task.validation_detail = { fix_coverage: { status: "unavailable", reason: "no report", files: [], files_changed: 2, files_run: 0, lines_covered: 0, lines_executable: 0 }, untested_files: ["src/timer.ts"], untested_files_source: "imports" };
+    const one = (await listRows()).find((item) => item.id === "src-1")!;
+    expect(one).toMatchObject({ coverage: { status: "unavailable" }, untestedFiles: 1, untestedSource: "imports" });
+    expect(coverageCell(one).untested).toBe("1 untested file, from the import check");
+    const open = await detail("src-1");
+    expect(open.validation?.untestedSource).toBe("imports");
+    expect(renderToStaticMarkup(createElement(TaskDetailView, { detail: open }))).toContain(TASK_TABLE_TEXT.untestedFromImports);
+  });
+
+  it("the tiles: current attempts only, Captured tasks and Unique instances kept, Validated and consented as the box's foot line", () => {
+    const source = (id: string, submission: string, user: string, status: "candidate" | "validated" | "rejected", instance = id) =>
+      ({ instance_id: instance, user_id: user, assignment_submission_id: submission, task_slot: 1, validation_status: status, flags: ["x"], created_at: "" });
+    const sources = [
+      source("a", "cur-1", "u-yes", "validated"), source("b", "cur-1", "u-no", "validated"), source("c", "cur-2", "u-yes", "rejected"),
+      source("d", "cur-2", "u-yes", "candidate", "a"), source("old", "old-1", "u-yes", "validated"),
+    ];
+    expect(tileCounts(sources, new Set(["u-yes"]), new Set(["cur-1", "cur-2"]))).toEqual({ sources: 4, instances: 3, consented: 3, candidate: 1, validated: 2, rejected: 1, validatedConsented: 1 });
+    const rows = [row({ validationStatus: "validated", consent: "yes" }), row({ validationStatus: "validated", consent: "no" }), row({ validationStatus: "rejected", consent: "yes" })];
+    expect(consentCounts(rows).consented).toBe(1);
   });
 });

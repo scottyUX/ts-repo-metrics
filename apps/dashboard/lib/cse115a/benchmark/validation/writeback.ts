@@ -135,10 +135,16 @@ export function validationDetail(r: ValidationResult): ValidationDetail | null {
   };
 }
 
-/** `detail: N/M files, N/M lines` (files run of files changed, lines covered of lines executable), or `detail: no coverage`. */
+/**
+ * `detail: N/M files, N/M lines` (files run of files changed, lines covered of lines executable), `detail: coverage
+ * unavailable` for a coverage run that could not measure the task (its zeros are not a measurement, #468), or
+ * `detail: no coverage`.
+ */
 export function detailNote(detail: ValidationDetail): string {
   const c = detail.fix_coverage;
-  return c ? `detail: ${c.files_run}/${c.files_changed} files, ${c.lines_covered}/${c.lines_executable} lines` : "detail: no coverage";
+  if (!c) return "detail: no coverage";
+  if (c.status === "unavailable") return "detail: coverage unavailable";
+  return `detail: ${c.files_run}/${c.files_changed} files, ${c.lines_covered}/${c.lines_executable} lines`;
 }
 
 export type TaskUpdate = {

@@ -442,9 +442,12 @@ SUPABASE_URL=... SUPABASE_SERVICE_ROLE_KEY=... \
   totals (see Research consent below), JSONL download, the repo copies (each
   task stored, queued, running or failed; "Save missing repo copies" and
   per-task "Retry" queue copy jobs when `CSE115A_REPO_COPIES=on`), and the
-  task table (#444, #445; below). The tiles count every captured task, older
-  attempts included; the summary box and the table count current attempts only,
-  and a line under the tiles says so.
+  task table (#444, #445; below). Since #468 the tiles count current attempts
+  only, as the summary box and the table do, for everyone (the box follows the
+  People filter): Captured tasks (source rows), Unique instances (distinct
+  instance ids among them), Consented, Candidate, Validated, Rejected, and
+  Validated and consented (the box's foot line's number, in place of the old
+  Flagged tile). The line that explained the difference is gone.
 
 ### The Benchmark page's task table (#444, #445, #449, #452, #454, #468)
 
@@ -549,7 +552,13 @@ detail, and a "Changed by staff" block read from the snapshot.
 code file with "run by the proving tests", "not run", "not measured" or "no
 runnable changed lines", its "N of M changed lines" where the run holds them,
 and the run's own totals. Without a stored run it says "Not measured yet."; a
-run that measured no executable lines says so. A line at the foot says which
+run that measured no executable lines says so. A run that could not measure
+the task (`unavailable`, #468) reads "Not measured" in the Coverage cell, sorts
+with the rows that have no value, and the opened row gives the run's reason. Its
+untested files are shown only when the import check found them
+(`untested_files_source` is `imports`), as "N untested files, from the import
+check", with a note under the opened row's list; the write-back line says
+"detail: coverage unavailable" in place of "0/N files, 0/0 lines". A line at the foot says which
 acceptance criteria each test checks is not shown yet. Nothing is computed on
 the page.
 

@@ -40,6 +40,32 @@ export async function loadCourseSources(db: SupabaseClient, courseId: string) {
   return { sources, consented };
 }
 
+/** The ids of a course's current attempts: submissions not superseded by a later one (`superseded_at is null`). */
+export async function loadCurrentSubmissionIds(db: SupabaseClient, courseId: string): Promise<Set<string>> {
+  const rows = await allRows<{ id: string }>((from, to) => db.from("cse_assignment_submissions")
+    .select("id").eq("course_id", courseId).is("superseded_at", null).order("id").range(from, to));
+  return new Set(rows.map((row) => String(row.id)));
+}
+
+/** The Benchmark page's tiles. */
+export type TileCounts = { sources: number; instances: number; consented: number; candidate: number; validated: number; rejected: number; validatedConsented: number };
+
+/**
+ * The tiles (#468): current attempts only, as the "Validation results" box and the task table count them, but for
+ * everyone (the box follows the People filter). "Captured tasks" and "Unique instances" keep their meaning (sources,
+ * and distinct instance ids among them); "Validated and consented" is the box's foot line's number for everyone.
+ */
+export function tileCounts(sources: readonly SourceRow[], consented: ReadonlySet<string>, current: ReadonlySet<string>): TileCounts {
+  const listed = sources.filter((row) => current.has(String(row.assignment_submission_id)));
+  const counts: TileCounts = { sources: listed.length, instances: new Set(listed.map((row) => row.instance_id)).size, consented: 0, candidate: 0, validated: 0, rejected: 0, validatedConsented: 0 };
+  for (const row of listed) {
+    counts[row.validation_status] += 1;
+    if (consented.has(row.user_id)) counts.consented += 1;
+    if (row.validation_status === "validated" && consented.has(row.user_id)) counts.validatedConsented += 1;
+  }
+  return counts;
+}
+
 /** Candidates for JSONL export: every instance with its sources in this course. */
 export async function loadExportCandidates(db: SupabaseClient, courseId: string): Promise<ExportCandidate[]> {
   const { sources, consented } = await loadCourseSources(db, courseId);
