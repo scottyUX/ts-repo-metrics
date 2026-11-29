@@ -112,9 +112,9 @@ export function snapshotMergeCommit(snapshot: unknown, slot: number): string | n
 export type ExtraPrProvenance = { pr_number: number; merge_commit: string; base_commit: string; head_commit: string | null };
 
 /**
- * #437: the extra PRs of the task in `slot` of a stored submission snapshot, in merge order, as a later validator
- * step would need them to try to combine them with the main PR: each one's number, merge commit, base commit and
- * head commit. They live where the row's other provenance lives: the source row (cse_benchmark_task_sources) names
+ * #437: the extra PRs of the task in `slot` of a stored submission snapshot, in merge order: each one's number, merge
+ * commit, base commit and head commit. The row's patches are built from the main PR and these (#466), and a save
+ * compares their merge commits (StoredSource.extra_merge_commits). They live where the row's other provenance lives: the source row (cse_benchmark_task_sources) names
  * its submission and slot, and that submission's snapshot holds the task (its merge commit, snapshotMergeCommit; its
  * PR refs, snapshotCopyRefs; and these). Nothing of them goes into the exported row. Empty when there are none.
  */

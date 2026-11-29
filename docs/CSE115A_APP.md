@@ -276,9 +276,9 @@ text and its diff are each complete, but the spec was written after the code.
 A task whose code PR staff chose (#431, see "Choosing the PR that holds a
 task's code" below) is built the same way from the chosen PR and also gets
 `work_pr_chosen_by_staff`; it is exported like any paired task. A task with
-extra PRs for its code (#437, see "Extra PRs for a task's code" below) is still
-built from its main PR only and gets `extra_code_prs`; the flag does not keep
-it out of export.
+extra PRs for its code (#437, see "Extra PRs for a task's code" below) is built
+from its main PR and its extra PRs, in merge order (#466), and gets
+`extra_code_prs`; the flag does not keep it out of export.
 
 The diff is the PR's own, the way GitHub's "Files changed" tab computes it
 (#382): from the merge base of the PR's base and its head, to the PR's head.
@@ -774,12 +774,35 @@ staff and the AI see; they never change the benchmark row's patch.
   task's code)"; CI shows each extra PR's checks. "Get the code" says: "The
   stored copy and these commands hold PR #10 only. This task's code is also in
   PR #12 and PR #14, which they do not include." Student pages show nothing new.
-- **Benchmark.** The row is still built from the main PR only. Its source gets
-  `extra_code_prs` while the task has any. The extra PRs (number, merge, base
-  and head commit) are read from the source's submission snapshot, where the
-  row's other provenance lives (`snapshotExtraCodePrs` in
-  `jobs/benchmarkSave.ts`); no diff text of them goes into the export. A new
-  attempt with the same main PR does not carry the flag over.
+- **Benchmark** (#466). The row is built from the main PR and its extra PRs,
+  in merge order: `patch` is the main PR's code files, then each extra PR's;
+  `test_patch` the same for test files; each PR's task files and AI-tool files
+  are left out, as the main PR's are. A file two PRs change appears once per
+  PR, in order (a later PR's diff of it is relative to the earlier one's
+  result; the hunks are not merged). `base_commit` stays the main PR's base.
+  Flags (`no_test_patch`, `no_source_patch`, `no_tests_found`,
+  `pii_scrubbed_from_patch`) and `FAIL_TO_PASS` are decided on the combined
+  patches; an extra PR whose own diff was cut off sets `diff_truncated`. The
+  source gets `extra_code_prs` while the task has any. A task without extra
+  PRs gets exactly the row it got before.
+  Adding or removing an extra PR rebuilds a task's row when it has one, through
+  the same plan and apply as choosing the main PR (#431): a `validated` or
+  `rejected` row goes back to `candidate` (Harbor recipe and validation detail
+  cleared), a `candidate` stays one, and an extra PR that leaves the combined
+  patches as they were (one that holds only a task file, say) keeps the row and
+  its status. The preview says which, for example "Its benchmark row will be
+  rebuilt from the main PR and 1 extra PR and go back to candidate (it is
+  validated now)."; a remove says it after the change. A task with no row gets
+  only the snapshot, and its row is built from all its PRs when the benchmark
+  job first saves it. A later save of the same submission keeps the combined
+  row; a save whose task's extra PRs differ from those of the settled source
+  (by their merge commits, in merge order, read from that source's snapshot)
+  captures the row again as a candidate, so a new attempt, which carries no
+  extra PRs over, gets a main-only row. The extra PRs (number, merge, base and
+  head commit) are read from the source's submission snapshot, where the row's
+  other provenance lives (`snapshotExtraCodePrs` in `jobs/benchmarkSave.ts`).
+  Rows of tasks that had extra PRs before #466 were built from the main PR
+  only; to rebuild one, remove one extra PR and add it again.
 - **A new attempt** (unlock, resubmit) carries over neither a staff choice nor
   extra PRs. The old attempt stays readable (Attempts list): its page shows the
   choice, the extra PRs and their reasons, read-only, without Remove. Its extra

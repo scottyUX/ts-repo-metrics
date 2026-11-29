@@ -942,22 +942,43 @@ chosen PR has the same base commit as the old one the stored copy still holds th
 apply asks Storage, records `repoCopyFrom` on the task when such a copy is there (the review page says so), and
 queues the copy job when there is none.
 
-### A task with extra PRs for its code (#437)
+### A task with extra PRs for its code (#437, #466)
 
-Staff can attach up to three extra PRs to a task (`docs/CSE115A_APP.md`, "Extra PRs for a task's code"). The row is
-still built from the main PR only: `patch`, `test_patch` and `base_commit` do not change, and a `validated` or
-`rejected` row keeps its status. Its source gains the flag `extra_code_prs` (removed with the last extra PR), which
-does not keep it out of export. The extra PRs are recorded where the row's provenance is: the source row names its
-submission and slot, and that submission's snapshot holds each extra PR's number, merge commit, base commit and head
-commit (`snapshotExtraCodePrs`). No extra PR's diff text goes into the exported row.
+Staff can attach up to three extra PRs to a task (`docs/CSE115A_APP.md`, "Extra PRs for a task's code"). Since #466
+the row is built from the main PR and its extra PRs, in merge order: `patch` is the main PR's code files, then each
+extra PR's, and `test_patch` the same for test files, each PR's own diff taken the way the main PR's is (task files
+and AI-tool files left out, then split by `isTestPath`). `base_commit` stays the main PR's base. A file two PRs change
+appears once per PR, in merge order: the later diff is relative to the earlier one's result, and the hunks are never
+merged. `FAIL_TO_PASS` candidates come from the combined `test_patch`, without duplicates (a test file a later PR
+deletes adds none). The source has the flag `extra_code_prs` while the task has extra PRs; it does not keep the row
+out of export. The extra PRs are recorded where the row's provenance is: the source row names its submission and slot,
+and that submission's snapshot holds each extra PR's number, merge commit, base commit and head commit
+(`snapshotExtraCodePrs`).
 
-Combining them into one row is not done. A validator step would need to: read the extra PRs from the snapshot;
-fetch each PR's head and merge commit (the repo copy holds the main PR's refs only, so they come from GitHub or a
-copy extended to fetch `refs/pull/N/head` for each); take the last merged PR's merge commit as the solved state and
-the main PR's base as `base_commit`, checking that every extra PR was merged after the main PR's base and that no
-unrelated PR merged in between touches the same files (else the combined diff holds a teammate's work); build `patch`
-and `test_patch` from `base_commit` to that merge commit minus unrelated files, or apply each PR's own diff in merge
-order and stop on a conflict; then validate as usual (FAIL_TO_PASS from the combined tests).
+Adding or removing an extra PR rebuilds the row of a task that has one, through the #418 apply path above for that
+one slot, as a staff choice of the main PR does: a `validated` or `rejected` row whose new `patch` and `test_patch`
+differ from the stored ones goes back to `candidate` with `harbor_env` and `validation_detail` cleared; the same
+patches keep the row and its status (the source's `extra_code_prs` follows the change; `recaptured_same_patch` is not
+added, since nothing was read again). A benchmark save keeps a settled row only when the task's main merge commit
+and its extra PRs' merge commits, in merge order, are those of the settled source, so a regrade keeps a combined row
+and a new attempt (no extra PRs carried over) gets a main-only row back as a candidate.
+
+**Applying a patch in which a file repeats.** One `git apply` of such a patch can go wrong: git removes files before
+it writes them, so a file one block adds or changes and a later block deletes or renames away is left in the tree.
+The validator (`withPatchedWorktree`), the container script (`/patches/test.diff`, `/patches/fix.diff`) and the
+Harbor task (`solution/fix.diff`, `tests/test.diff`) therefore apply a patch in steps (`applySteps` in
+`validation/patchFiles.ts`): a new step starts at a block that touches a path the current step already touches. The
+extra steps are `test.2.diff`, `test.3.diff`, ... (`fix.2.diff`, ...), applied in order; `test.sh` applies all test
+steps in one `{ ... && ...; }` before its "test patch did not apply" fallback. A patch in which no file repeats is one
+step, the same files and scripts as before. A step that does not apply fails the way a patch that does not apply
+always has; there is no 3-way merge.
+
+**File lists.** `filesInPatch`, `changedFilesInPatch` and `deletedFilesInPatch` (test-patch files, the deleted test
+files `compareRuns` ignores, and the changed code files `untested_files` and the coverage run use) give one entry per
+file with its final state (`patchFiles`): a file added by one PR and changed by a later one is added; one added and
+then deleted is in no list; the old path of a rename is not a deletion. `changedLinesInPatch` carries the lines an
+earlier block added through each later block's hunks (dropping the ones it removes) before adding the later block's
+own, so the coverage run sees the final file's changed lines. The Harbor writer reads no file list.
 
 Rebuilt so far: `JoKHerre__Bookworm-COL-04-T-4` (PR #115, M `96798e0b`, M^1 `40b28261`, the
 head of PR #114). `JoKHerre__Bookworm-COL-04-T-2` (PR #114) is not rebuilt: the PR changes no

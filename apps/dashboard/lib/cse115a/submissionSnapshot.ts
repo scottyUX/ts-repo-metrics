@@ -93,9 +93,9 @@ export type TaskSnapshot = {
   workPrUndone?: WorkPrUndone;
   /**
    * #437: more PRs that hold part of this task's code, added by staff, in merge order (oldest first), at most
-   * MAX_EXTRA_CODE_PRS. The task's own PR (`prNumber`) stays its main PR: the benchmark row's patch, the repo copy and
-   * "Get the code" are the main PR's. The grader reads the main PR's diff and then each of these. Missing on every
-   * task staff have not added one to.
+   * MAX_EXTRA_CODE_PRS. The task's own PR (`prNumber`) stays its main PR: the repo copy, "Get the code" and the
+   * benchmark row's base commit are the main PR's. The grader reads the main PR's diff and then each of these, and the
+   * benchmark row's patches are built the same way (#466). Missing on every task staff have not added one to.
    */
   extraCodePrs?: ExtraCodePr[];
   /** #437: the last add or remove of an extra PR, for the review page's out-of-date AI grade line. */
