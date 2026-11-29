@@ -655,17 +655,17 @@ describe("3. opening a row", () => {
     const markup = render({ ...base, workPrChoice: choice });
     expect(markup).toContain("Changed by staff");
     expect(markup).toContain("This report is from the original submission, before the staff change.");
-    expect(markup).not.toContain("The benchmark row is built from the main PR only.");
+    expect(markup).not.toContain("The benchmark row is built from the main PR and these PRs, in merge order.");
   });
 
   it("Changed by staff: extra PRs", () => {
     expect(changedByStaffLines({ workPrChoice: null, extraCodePrs: extras })).toEqual([
       { kind: "extra", lines: ["Staff added PR #14 as more of this task's code.", "Reason: Timer part.", "By ta-one@ucsc.edu on Nov 21, 2026."] },
-      { kind: "note", lines: ["The benchmark row is built from the main PR only."] },
+      { kind: "note", lines: ["The benchmark row is built from the main PR and these PRs, in merge order."] },
     ]);
     const markup = render({ ...base, extraCodePrs: extras });
     expect(markup).toContain("Staff added PR #14 as more of this task&#x27;s code.");
-    expect(markup).toContain("The benchmark row is built from the main PR only.");
+    expect(markup).toContain("The benchmark row is built from the main PR and these PRs, in merge order.");
     expect(markup).toContain("This report is from the original submission, before the staff change.");
   });
 
@@ -676,7 +676,7 @@ describe("3. opening a row", () => {
     expect(markup).toContain("Staff added PR #15 as more of this task&#x27;s code.");
     expect(markup).toContain("Reason: none given");
     expect(markup).toContain("By prof-x@ucsc.edu on Nov 22, 2026.");
-    expect(markup).toContain("The benchmark row is built from the main PR only.");
+    expect(markup).toContain("The benchmark row is built from the main PR and these PRs, in merge order.");
     expect(markup).toContain("This report is from the original submission, before the staff change.");
   });
 

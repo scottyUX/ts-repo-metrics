@@ -14,7 +14,8 @@
 //
 // Staff choosing a task's code PR (#431, benchmark/workPrChoice.ts) uses the same plan and apply for one task
 // that is not old-rule: `changedSlots` names it, and only it is planned. Without `changedSlots` (#418) nothing
-// differs.
+// differs. Staff adding or removing an extra PR (#437, #466, benchmark/extraCodePrs.ts) uses them the same way, for a
+// task that has a benchmark row, with `markKept: false`.
 
 import { parseDiffFiles } from "@/lib/cse115a/diff";
 import { buildInstance, instanceId, isTaskFolderPath, type BenchmarkInstance, type BuildFlag } from "@/lib/cse115a/benchmark/buildInstance";
@@ -120,6 +121,11 @@ export type RecaptureInput = {
    * old-rule or not, and every other slot is skipped; when missing, the old-rule tasks are planned (#418).
    */
   changedSlots?: ReadonlySet<number>;
+  /**
+   * #466: false when a kept source should not gain RECAPTURED_SAME_PATCH_FLAG (an extra-PR change, which reads no
+   * diff again). Missing or true: it does, as #418 and #431 have it.
+   */
+  markKept?: boolean;
 };
 
 /** The paths a diff touches, from its `diff --git` headers (diff.ts parseDiffFiles), sorted. */
@@ -214,7 +220,7 @@ export function planRecapture(input: RecaptureInput): { plan: RecapturePlan; wri
         : source.flags;
       writes.sources.push({
         ...upsert,
-        flags: kept.includes(RECAPTURED_SAME_PATCH_FLAG) ? kept : [...kept, RECAPTURED_SAME_PATCH_FLAG],
+        flags: input.markKept === false || kept.includes(RECAPTURED_SAME_PATCH_FLAG) ? kept : [...kept, RECAPTURED_SAME_PATCH_FLAG],
         validation_status: source.validation_status,
       });
     } else {

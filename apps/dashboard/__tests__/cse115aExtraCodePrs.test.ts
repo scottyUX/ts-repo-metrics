@@ -26,7 +26,7 @@ import { prTaskFileGraderNotes, prTaskFileLines } from "@/lib/cse115a/sharedPr";
 import { MAX_EXTRA_CODE_PRS, type ExtraCodePr, type SubmissionSnapshot, type TaskSnapshot } from "@/lib/cse115a/submissionSnapshot";
 import type { TaskSpec } from "@/lib/cse115a/taskSpec";
 import {
-  EXTRA_CODE_PRS_FLAG, extraBenchmarkLine, extraCodePrLine, extraCodePrReasonLine, extraCodePrsGraderNote, extraOverlapWarning,
+  EXTRA_CODE_PRS_FLAG, extraBenchmarkLine, extraRowDoneLine, extraCodePrLine, extraCodePrReasonLine, extraCodePrsGraderNote, extraOverlapWarning,
   extrasFirstMessage, getTheCodeExtrasNote, repoCopyFromNote, staleAiGradeLine, WORK_PR_TEXT,
 } from "@/lib/cse115a/workPr";
 import { PIN_TASKS } from "./cse115aExtraCodePrsFixture";
@@ -303,11 +303,11 @@ describe("2. preview, apply and remove (parts 3 and 4)", () => {
       body: { apply: false, preview: {
         slot: 1, prNumber: 12, title: "Apple picker, part two", files: ["src/apple.ts", "src/basket.ts"], testFiles: 0, sourceFiles: 2, taskFiles: 0,
         summary: "PR #12 changes 2 files: 0 test files and 2 source files.",
-        benchmark: { row: "validated", line: "Its benchmark row stays validated, built from the main PR only (its patches don't change); it carries the flag extra_code_prs." },
+        benchmark: { row: "validated", action: "back_to_candidate", line: "Its benchmark row will be rebuilt from the main PR and 1 extra PR and go back to candidate (it is validated now)." },
         warnings: ["PR #12 also changes src/apple.ts, which PR #10 changes too. The AI sees each PR's change to that file in turn, in merge order."],
       } },
     });
-    expect(ops.map((op) => op.op)).toEqual(["loadCourseTaskRefs", "loadBenchmarkState"]);
+    expect(ops.map((op) => op.op)).toEqual(["loadCourseTaskRefs", "loadBenchmarkState", "loadBenchmarkState", "loadRepoMetrics", "loadStudentEmail"]);
     expect(state.row).toBe(sub);
     expect(calls).toEqual([
       `/repos/${REPO}/pulls/12`,
@@ -318,20 +318,28 @@ describe("2. preview, apply and remove (parts 3 and 4)", () => {
     ]);
   });
 
-  it("an apply writes the source's flag (status kept, no task row) and then only this task's extraCodePrs in the guarded snapshot", async () => {
+  it("#466: an apply rebuilds the row through the re-capture's apply: validated goes back to candidate, source before task row, snapshot last", async () => {
     const two = siblingTask();
     const sub = submission([savedTask(), two]);
     const stored: StoredTaskRow = { instance_id: instance, base_commit: savedTask().baseCommit, patch: "P", test_patch: "T" };
-    const { db, ops, state } = fakeDb(sub, { sources: [source("validated")], storedTasks: [stored] });
+    const { db, ops, state } = fakeDb(sub, { sources: [source("validated", ["base_commit_from_merge_base", "validator_note"])], storedTasks: [stored] });
     const result = await runExtraPrChange(db, gitHub().reader, sub, add(sub, 14, true), by());
-    expect(result).toMatchObject({ ok: true, body: { apply: true, done: { benchmarkSourcesWritten: 1, snapshotWritten: true }, message: "Added PR #14. Press Regrade to grade this task on all of its PRs." } });
-    expect(ops.map((op) => op.op)).toEqual(["loadCourseTaskRefs", "loadBenchmarkState", "writeBenchmark", "writeSnapshot"]);
-    const [tasks, sources] = ops[2]!.args as [unknown[], SourceUpsert[]];
-    expect(tasks).toEqual([]);
-    expect(sources).toEqual([{ instance_id: instance, course_id: "course-z", user_id: "user-z", assignment_submission_id: SUBMISSION_ID, task_slot: 1, flags: ["base_commit_from_merge_base", EXTRA_CODE_PRS_FLAG], updated_at: NOW }]);
-    expect(state.sources).toEqual([{ ...source("validated"), flags: ["base_commit_from_merge_base", EXTRA_CODE_PRS_FLAG] }]);
-    expect(state.storedTasks).toEqual([stored]);
-    const [, written, guard] = ops[3]!.args as [string, SubmissionSnapshot & { recapturedAt: string }, unknown];
+    expect(result).toMatchObject({ ok: true, body: { apply: true, done: { benchmarkSourcesWritten: 1, benchmarkTasksWritten: 1, snapshotWritten: true }, message: "Added PR #14. Press Regrade to grade this task on all of its PRs." } });
+    expect(ops.map((op) => op.op).filter((op) => op !== "loadRepoMetrics" && op !== "loadStudentEmail")).toEqual([
+      "loadCourseTaskRefs", "loadBenchmarkState", "loadBenchmarkState", "loadBenchmarkState",
+      "assertBackupColumn", "backupSnapshot", "writeBenchmark", "writeBenchmark", "writeSnapshot",
+    ]);
+    const writes = ops.filter((op) => op.op === "writeBenchmark").map((op) => op.args as [Array<{ patch: string; test_patch: string; harbor_env: unknown; validation_detail: unknown }>, SourceUpsert[]]);
+    // The source first, back to candidate with the build's flags (the validator's are dropped), then the task row.
+    const built = buildInstance(savedTask({ extraCodePrs: [extraOf(14)] }), 3, null);
+    expect(writes[0]).toEqual([[], [{ instance_id: instance, course_id: "course-z", user_id: "user-z", assignment_submission_id: SUBMISSION_ID, task_slot: 1, flags: built.flags, updated_at: NOW, validation_status: "candidate" }]]);
+    expect(writes[1]![0]).toEqual([{ ...built.instance, harbor_env: null, validation_detail: null }]);
+    expect(writes[1]![1]).toEqual([]);
+    expect(built.flags).toContain(EXTRA_CODE_PRS_FLAG);
+    expect(state.sources).toEqual([{ ...source("candidate"), flags: built.flags }]);
+    expect(state.storedTasks).toEqual([{ instance_id: instance, base_commit: savedTask().baseCommit, patch: built.instance.patch, test_patch: built.instance.test_patch }]);
+    expect(built.instance.test_patch).toBe(extraOf(14).diff);
+    const [, written, guard] = ops.find((op) => op.op === "writeSnapshot")!.args as [string, SubmissionSnapshot & { recapturedAt: string }, unknown];
     expect(guard).toEqual({ capturedAt: T0, recapturedAt: null });
     expect(written.recapturedAt).toBe(NOW);
     expect(written.tasks[1]).toBe(two);
@@ -351,31 +359,51 @@ describe("2. preview, apply and remove (parts 3 and 4)", () => {
     expect(store.ops.filter((op) => op.op === "writeBenchmark")).toEqual([]);
   });
 
-  it("a remove reads nothing from GitHub, clears the flag with the last extra PR, and keeps the row's status", async () => {
+  it("a remove reads nothing from GitHub and rebuilds the row without the PR; with the last one the row is the main PR's, without the flag", async () => {
     const sub = submission([savedTask({ extraCodePrs: [extraOf(12), extraOf(14)] })]);
-    const { db, ops, state } = fakeDb(sub, { sources: [source("rejected", ["base_commit_from_merge_base", EXTRA_CODE_PRS_FLAG])] });
+    const both = buildInstance(sub.snapshot.tasks[0]!, 3, null).instance;
+    const stored: StoredTaskRow = { instance_id: instance, base_commit: savedTask().baseCommit, patch: both.patch, test_patch: both.test_patch };
+    const { db, ops, state } = fakeDb(sub, { sources: [source("rejected", ["base_commit_from_merge_base", EXTRA_CODE_PRS_FLAG])], storedTasks: [stored] });
     const { reader, calls } = gitHub();
     const first = await runExtraPrChange(db, reader, sub, remove(sub, 12), by());
-    expect(first).toMatchObject({ ok: true, body: { apply: true, preview: null, done: { benchmarkSourcesWritten: 0, snapshotWritten: true }, message: "Removed PR #12. Press Regrade to grade this task without it." } });
+    expect(first).toMatchObject({ ok: true, body: { apply: true, preview: null, done: { benchmarkSourcesWritten: 1, benchmarkTasksWritten: 1, snapshotWritten: true },
+      message: "Removed PR #12. Press Regrade to grade this task without it. Its benchmark row was rebuilt from the main PR and 1 extra PR and went back to candidate." } });
     expect(state.row.snapshot.tasks[0]!.extraCodePrs!.map((extra) => extra.prNumber)).toEqual([14]);
+    expect(state.storedTasks[0]!.patch).toBe(buildInstance(savedTask({ extraCodePrs: [extraOf(14)] }), 3, null).instance.patch);
+    expect(state.sources[0]!.validation_status).toBe("candidate");
     const second = await runExtraPrChange(db, reader, state.row, remove(state.row, "14"), by(LATER));
-    expect(second).toMatchObject({ ok: true, body: { done: { benchmarkSourcesWritten: 1 } } });
+    expect(second).toMatchObject({ ok: true, body: { done: { benchmarkSourcesWritten: 1, benchmarkTasksWritten: 1 }, message: "Removed PR #14. Press Regrade to grade this task without it. Its benchmark row was rebuilt from the main PR only." } });
     expect(state.row.snapshot.tasks[0]).toEqual({ ...savedTask(), extraCodePrChange: { action: "removed", prNumber: 14, by: BY, at: LATER } });
     expect("extraCodePrs" in state.row.snapshot.tasks[0]!).toBe(false);
-    expect(state.sources).toEqual([source("rejected", ["base_commit_from_merge_base"])]);
+    const plain = buildInstance(savedTask(), 3, null);
+    expect(state.sources).toEqual([{ ...source("candidate"), flags: plain.flags }]);
+    expect(state.storedTasks).toEqual([{ instance_id: instance, base_commit: savedTask().baseCommit, patch: plain.instance.patch, test_patch: plain.instance.test_patch }]);
     expect(calls).toEqual([]);
     expect(ops.map((op) => op.op)).not.toContain("loadCourseTaskRefs");
     expect(error(await runExtraPrChange(db, reader, state.row, remove(state.row, 14), by(LATER)))).toBe(notExtraMessage(14));
   });
 
-  it("a guard failure on the snapshot stops after the flag; a rerun ends as a clean apply", async () => {
+  it("a guard failure on the snapshot stops after the rows; a rerun writes the same rows and ends as a clean apply", async () => {
     const sub = submission([savedTask()]);
-    const failing = fakeDb(sub, { sources: [source("validated")], guardFails: true });
-    expect(error(await runExtraPrChange(failing.db, gitHub().reader, sub, add(sub, 14, true), by()))).toBe(GUARD_MESSAGE);
-    const rerun = fakeDb(sub, { sources: failing.state.sources });
-    expect((await runExtraPrChange(rerun.db, gitHub().reader, sub, add(sub, 14, true), by())).ok).toBe(true);
-    expect(rerun.ops.map((op) => op.op)).toEqual(["loadCourseTaskRefs", "loadBenchmarkState", "writeSnapshot"]);
-    expect(rerun.state.sources).toEqual([{ ...source("validated"), flags: ["base_commit_from_merge_base", EXTRA_CODE_PRS_FLAG] }]);
+    const stored: StoredTaskRow = { instance_id: instance, base_commit: savedTask().baseCommit, patch: "P", test_patch: "T" };
+    const clean = fakeDb(sub, { sources: [source("validated")], storedTasks: [stored] });
+    expect((await runExtraPrChange(clean.db, gitHub().reader, sub, add(sub, 14, true), by())).ok).toBe(true);
+    // The guard fails at the backup: nothing is written.
+    const early = fakeDb(sub, { sources: [source("validated")], storedTasks: [stored], guardFails: true });
+    expect(error(await runExtraPrChange(early.db, gitHub().reader, sub, add(sub, 14, true), by()))).toBe(GUARD_MESSAGE);
+    expect(early.ops.map((op) => op.op)).not.toContain("writeBenchmark");
+    // The guard fails at the snapshot, after the rows: the snapshot is the old one; a rerun ends where a clean apply does.
+    const late = fakeDb(sub, { sources: [source("validated")], storedTasks: [stored] });
+    const writeSnapshot = late.db.writeSnapshot;
+    late.db.writeSnapshot = async () => false;
+    expect(error(await runExtraPrChange(late.db, gitHub().reader, sub, add(sub, 14, true), by()))).toBe(GUARD_MESSAGE);
+    expect(late.state.sources[0]!.validation_status).toBe("candidate");
+    expect(late.state.row).toBe(sub);
+    late.db.writeSnapshot = writeSnapshot;
+    expect((await runExtraPrChange(late.db, gitHub().reader, sub, add(sub, 14, true), by())).ok).toBe(true);
+    expect(late.state.sources).toEqual(clean.state.sources);
+    expect(late.state.storedTasks).toEqual(clean.state.storedTasks);
+    expect(late.state.row.snapshot).toEqual(clean.state.row.snapshot);
   });
 
   it("no grade row, grade status or grade job is touched: the database the change gets has no such call", async () => {
@@ -579,7 +607,7 @@ describe("10. page texts, word for word (part 7)", () => {
     expect(extraCodePrLine(extraOf(12))).toBe(`PR #12 Apple picker, part two · merged Oct 12, 2026 · added by ${BY} on Nov 23, 2026`);
     expect(extraCodePrReasonLine("Tests came later.")).toBe("Reason: Tests came later.");
     expect(getTheCodeExtrasNote(10, [12, 14])).toBe("The stored copy and these commands hold PR #10 only. This task's code is also in PR #12 and PR #14, which they do not include.");
-    expect(extraBenchmarkLine(null)).toBe("This task has no benchmark row yet. When it gets one, it is built from the main PR only and carries the flag extra_code_prs.");
+    expect(extraBenchmarkLine(null, null, 1)).toBe("This task has no benchmark row yet. When it gets one, it is built from the main PR and 1 extra PR, in merge order, and carries the flag extra_code_prs.");
     expect(extraOverlapWarning(15, ["a.ts", "b.ts"], [10, 12])).toBe("PR #15 also changes a.ts, b.ts, which PR #10 and PR #12 change too. The AI sees each PR's change to those files in turn, in merge order.");
     expect({
       heading: WORK_PR_TEXT.extraHeading, list: WORK_PR_TEXT.extraListHeading, add: WORK_PR_TEXT.extraAdd,
@@ -590,7 +618,7 @@ describe("10. page texts, word for word (part 7)", () => {
       confirm: "Yes, add PR #12 to this task's code", remove: "Remove", confirmRemove: "Yes, remove PR #12", attached: "Already added to this task",
       extraDiff: "PR #12: Apple picker, part two (extra PR for this task's code)", mainDiff: "PR #10: Apple picker (main PR)", checks: "CI on PR #12's merge commit",
     });
-    expect(WORK_PR_TEXT.extraIntro).toBe("The task keeps its main PR. The AI reads the main PR's diff and then each extra PR's, in merge order. The benchmark row, the stored copy and \"Get the code\" stay the main PR's. Nothing is regraded until you press Regrade.");
+    expect(WORK_PR_TEXT.extraIntro).toBe("The task keeps its main PR. The AI reads the main PR's diff and then each extra PR's, in merge order, and the benchmark row is built from them in the same order. The stored copy and \"Get the code\" stay the main PR's. Nothing is regraded until you press Regrade.");
   });
 });
 
@@ -688,5 +716,74 @@ describe("12. the three fixes to #431 (part 8)", () => {
     }
     // The new attempt's current submission is what usedPrs reads; the old attempt's extra PRs don't block anything.
     expect(usedPrs([], submission([savedTask()]), 1)).toEqual([]);
+  });
+});
+
+describe("13. #466: adding or removing an extra PR rebuilds the benchmark row", () => {
+  const stored = (task: TaskSnapshot): StoredTaskRow => {
+    const built = buildInstance(task, 3, null).instance;
+    return { instance_id: instance, base_commit: task.baseCommit, patch: built.patch, test_patch: built.test_patch };
+  };
+  const taskWrites = (ops: Op[]) => ops.filter((op) => op.op === "writeBenchmark").flatMap((op) => (op.args as [Array<Record<string, unknown>>, unknown])[0]);
+
+  it("a validated or a rejected row goes back to candidate, with harbor_env and validation_detail cleared", async () => {
+    for (const status of ["validated", "rejected"] as const) {
+      const sub = submission([savedTask()]);
+      const { db, ops, state } = fakeDb(sub, { sources: [source(status)], storedTasks: [stored(savedTask())] });
+      const preview = await runExtraPrChange(db, gitHub().reader, sub, add(sub, 14, false), by());
+      expect(preview).toMatchObject({ body: { preview: { benchmark: { row: status, action: "back_to_candidate",
+        line: `Its benchmark row will be rebuilt from the main PR and 1 extra PR and go back to candidate (it is ${status} now).` } } } });
+      expect(ops.map((op) => op.op)).not.toContain("writeBenchmark");
+      await runExtraPrChange(db, gitHub().reader, sub, add(sub, 14, true), by());
+      expect(taskWrites(ops)).toEqual([expect.objectContaining({ harbor_env: null, validation_detail: null, test_patch: extraOf(14).diff })]);
+      expect(state.sources[0]!.validation_status).toBe("candidate");
+    }
+  });
+
+  it("a candidate row is rebuilt and stays a candidate", async () => {
+    const sub = submission([savedTask()]);
+    const { db, ops, state } = fakeDb(sub, { sources: [source("candidate")], storedTasks: [stored(savedTask())] });
+    const result = await runExtraPrChange(db, gitHub().reader, sub, add(sub, 14, true), by());
+    expect(result).toMatchObject({ body: { preview: { benchmark: { row: "candidate", action: "replace", line: "Its benchmark row will be rebuilt from the main PR and 1 extra PR and stay a candidate." } } } });
+    const sources = ops.filter((op) => op.op === "writeBenchmark").flatMap((op) => (op.args as [unknown, SourceUpsert[]])[1]);
+    expect(sources.map((row) => row.validation_status)).toEqual([undefined]);
+    expect(state.sources[0]!.validation_status).toBe("candidate");
+    expect(state.storedTasks[0]!.test_patch).toBe(extraOf(14).diff);
+  });
+
+  it("an extra PR that gives the same patches (only a task file) rebuilds nothing: the status is kept, only the flag follows", async () => {
+    const prs = [...defaultPrs(), pr(17, { title: "Spec tweak", diff: fileDiff(TASK_PATH, "# spec v2"), files: [TASK_PATH] })];
+    const sub = submission([savedTask()]);
+    const { db, ops, state } = fakeDb(sub, { sources: [source("validated", ["base_commit_from_merge_base", "validator_note"])], storedTasks: [stored(savedTask())] });
+    const preview = await runExtraPrChange(db, gitHub(prs).reader, sub, add(sub, 17, false), by());
+    expect(preview).toMatchObject({ body: { preview: { benchmark: { row: "validated", action: "keep",
+      line: "Its benchmark row stays validated: the main PR and 1 extra PR give the same patches as the row has, so it is kept as it is." } } } });
+    const result = await runExtraPrChange(db, gitHub(prs).reader, sub, add(sub, 17, true), by());
+    expect(result).toMatchObject({ ok: true, body: { done: { benchmarkTasksWritten: 0, benchmarkSourcesWritten: 1, snapshotWritten: true } } });
+    expect(taskWrites(ops)).toEqual([]);
+    expect(state.storedTasks).toEqual([stored(savedTask())]);
+    expect(state.sources).toEqual([{ ...source("validated"), flags: ["base_commit_from_merge_base", "validator_note", EXTRA_CODE_PRS_FLAG] }]);
+    // Removing it again: the same patches, the flag goes.
+    const removed = await runExtraPrChange(db, gitHub(prs).reader, state.row, remove(state.row, 17), by(LATER));
+    expect(removed).toMatchObject({ body: { message: "Removed PR #17. Press Regrade to grade this task without it. Its benchmark row stays validated: the main PR only gives the same patches." } });
+    expect(state.sources).toEqual([{ ...source("validated"), flags: ["base_commit_from_merge_base", "validator_note"] }]);
+    expect(taskWrites(ops)).toEqual([]);
+  });
+
+  it("a task with no benchmark row: only the snapshot, and the preview says how the row will be built", async () => {
+    const sub = submission([savedTask({ extraCodePrs: [extraOf(12)] })]);
+    const { db, ops } = fakeDb(sub);
+    const preview = await runExtraPrChange(db, gitHub().reader, sub, add(sub, 14, false), by());
+    expect(preview).toMatchObject({ body: { preview: { benchmark: { row: null, action: null,
+      line: "This task has no benchmark row yet. When it gets one, it is built from the main PR and 2 extra PRs, in merge order, and carries the flag extra_code_prs." } } } });
+    await runExtraPrChange(db, gitHub().reader, sub, add(sub, 14, true), by());
+    expect(ops.map((op) => op.op).filter((op) => /write|backup|assert/.test(op))).toEqual(["writeSnapshot"]);
+  });
+
+  it("the texts", () => {
+    expect(extraBenchmarkLine(null, null, 0)).toBe("This task has no benchmark row yet. When it gets one, it is built from the main PR only.");
+    expect(extraBenchmarkLine("validated", "back_to_candidate", 3)).toBe("Its benchmark row will be rebuilt from the main PR and 3 extra PRs and go back to candidate (it is validated now).");
+    expect(extraBenchmarkLine("candidate", "replace", 0)).toBe("Its benchmark row will be rebuilt from the main PR only and stay a candidate.");
+    expect(extraRowDoneLine("back_to_candidate", "rejected", 2)).toBe("Its benchmark row was rebuilt from the main PR and 2 extra PRs and went back to candidate.");
   });
 });
