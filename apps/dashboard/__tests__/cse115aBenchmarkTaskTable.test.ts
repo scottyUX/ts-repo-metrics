@@ -1388,7 +1388,7 @@ describe("7. a cause set by staff (#468)", () => {
     expect(cells(false).match(/<td/g)).toHaveLength(columnsFor(false).length);
     const filters = (causeReady: boolean) => renderToStaticMarkup(createElement(TaskFilters, { rows: [row()], filters: DEFAULT_FILTERS, onChange: () => {}, causeReady }));
     expect(filters(true)).toContain(">Cause</span>");
-    for (const cause of CAUSES) expect(filters(true)).toContain(`>${cause.label.replace("'", "&#x27;")}</option>`);
+    for (const cause of CAUSES) expect(filters(true)).toContain(`>${cause.label.replaceAll("'", "&#x27;")}</option>`);
     expect(filters(false)).not.toContain(">Cause</span>");
   });
 
