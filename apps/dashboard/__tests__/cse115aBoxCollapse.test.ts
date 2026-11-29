@@ -112,7 +112,7 @@ describe("#454 Collapse on the Benchmark task table's opened row", () => {
   const detail: TaskDetail = {
     id: "src-9", submissionId: "sub-9", slot: 2, validationStatus: "validated", flags: [], problemStatement: "# Kettle\n", patch: PATCH,
     testPatch: fileDiff("test/kettle.test.ts", "it('boils')"), failToPass: [], passToPass: 0, validation: null, workPrChoice: null, extraCodePrs: [],
-    hasReport: false, reportDate: null, grade: null, scores: null, coverage: null,
+    hasReport: false, reportDate: null, grade: null, scores: null, coverage: null, cause: null, causeReady: false,
   };
 
   it("Code patch and Test patch each have Collapse at the right of their header line, expanded at first", () => {

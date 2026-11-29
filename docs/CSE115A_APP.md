@@ -446,7 +446,7 @@ SUPABASE_URL=... SUPABASE_SERVICE_ROLE_KEY=... \
   attempts included; the summary box and the table count current attempts only,
   and a line under the tiles says so.
 
-### The Benchmark page's task table (#444, #445, #449, #452, #454)
+### The Benchmark page's task table (#444, #445, #449, #452, #454, #468)
 
 A "Validation results" box and a table of every current task (one row per
 benchmark source whose submission has `superseded_at is null`, every
@@ -492,7 +492,8 @@ counting Yes only. (#452's "Who can fix it" column is gone.)
 
 Columns (#452 order): Sprint (the assignment number; only this table says
 "Sprint", the Submissions page keeps "Assignment"), Team (one line), Who (with a
-"Staff" tag for an email in `cse_course_roles`), Consent, Task, Status, Coverage
+"Staff" tag for an email in `cse_course_roles`), Consent, Task, Status, Cause
+(#468, below), Coverage
 (`validation_detail.fix_coverage`; its help says the numbers are
 experimental; "Coverage (experimental)" until #454), Final grade (display only;
 hovering or focusing it shows the six rubric boxes' points), Score, Gold check
@@ -553,6 +554,32 @@ rationales, quotes or notes. `GET .../courses/<slug>/benchmark/tasks/<source
 id>` returns one task for the opened row, with its grade by box, the four
 scores and the stored coverage run's files and totals; it reads the stored
 report to score it and never sends the report.
+
+**Cause** (#468). A task that is not validated can carry a cause staff found,
+one of six (`CAUSES` in `lib/cse115a/benchmark/taskTable.ts`, next to
+`RESULTS`, each with its label and what it would take): tested by hand, pushed
+with no pull request, code from an earlier sprint, tests need files in none of
+the task's PRs, waiting on the student, other. It is set in the opened row (a
+select with "Not set" and the six causes, a one-line note of at most 200
+characters, Save; under it what it would take, the note, and "Set by {who} on
+{date}.") through `POST .../benchmark/tasks/<source id>/cause` with
+`{ cause: <key> | null, note }` (`lib/cse115a/benchmark/staffCause.ts`). Only a
+task of this course that is not validated (404, 409); an unknown key or a long
+note is a 400. "Not set" clears all four columns. It writes
+`cse_benchmark_task_sources.staff_cause`, `staff_cause_note`, `staff_cause_by`
+and `staff_cause_at` (migration `20261129000000_cse115a_benchmark_staff_cause.sql`)
+and nothing else: not the status, a flag, the benchmark row, `updated_at` or a
+grade, and neither download reads them. A validated row shows no control and
+no cause, even when one is still stored from before it was validated. The cause
+belongs to that attempt's source row, so a new attempt starts with none. The
+table has a Cause column after Status (the label or empty; sorts in the list's
+order, none last) and a Cause filter (Any, Not set, each cause; "Not set" is a
+row that is not validated and has no cause, the rows still to look at). In the
+box, a line with at least one cause shows the split under its count: "5 tested
+by hand, 2 with no pull request, 1 not set". The list sends the key only; the
+note, who and when are in the opened row only. Before the migration is applied
+(`causeColumnsReady`, one select of the four columns, finds an error naming
+them), the page loads as before: no Cause column, filter, split or control.
 
 ### Re-capturing old diffs (#418)
 

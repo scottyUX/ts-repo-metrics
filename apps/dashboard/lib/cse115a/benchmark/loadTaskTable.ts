@@ -7,7 +7,7 @@ import { RUBRIC } from "@/lib/cse115a/rubric";
 import { isTaskSlot, TASK_SLOTS } from "@/lib/cse115a/taskSlots";
 import { MAX_EXTRA_CODE_PRS } from "@/lib/cse115a/submissionSnapshot";
 import type { RepoReport } from "@/lib/reportTypes";
-import { gradeBoxes, type ConsentValue, type CoverageDetail, type CoverageFileDetail, type ExtraPrDetail, type ReportScore, type TaskDetail, type TaskGrade, type TaskTableRow } from "./taskTable";
+import { gradeBoxes, isCauseKey, type CauseDetail, type CauseKey, type ConsentValue, type CoverageDetail, type CoverageFileDetail, type ExtraPrDetail, type ReportScore, type TaskDetail, type TaskGrade, type TaskTableRow } from "./taskTable";
 
 // The two staff routes behind the Benchmark page's task table (#444, #445, #449). Both read; neither writes. The list
 // reads small columns and JSON paths only: never `problem_statement`, `patch` or `test_patch`, and never a diff. Since
@@ -15,7 +15,8 @@ import { gradeBoxes, type ConsentValue, type CoverageDetail, type CoverageFileDe
 // downloads' rule, `countsAsConsent`; since #452 one of three values (Yes, No to the current wording, Not yet), and
 // still never the wording version or a date. The detail route reads one task's spec,
 // patches and stored report when a row is opened, and sends the report's scores, never the report, and since #452 the
-// stored coverage run's per-file states and totals.
+// stored coverage run's per-file states and totals. Since #468 both read the cause staff set (`staff_cause`), once a
+// cheap check finds its columns; the list sends the key only, the detail its note, who and when too.
 
 const PAGE = 500;
 const CHUNK = 100;
@@ -35,6 +36,30 @@ export const TASK_TABLE_TABLES = ["cse_benchmark_task_sources", "cse_assignment_
 
 /** The consent columns the list reads: who, yes or no, and the wording version, which countsAsConsent needs. */
 export const TASK_TABLE_CONSENT_COLUMNS = "user_id,consented,consent_version";
+
+/** The migration that adds the four cause columns (#468); the page works without it, with no cause control. */
+export const STAFF_CAUSE_MIGRATION = "supabase/migrations/20261129000000_cse115a_benchmark_staff_cause.sql";
+
+/** The cause columns of `cse_benchmark_task_sources`. */
+export const STAFF_CAUSE_COLUMNS = "staff_cause,staff_cause_note,staff_cause_by,staff_cause_at";
+
+/**
+ * Whether `cse_benchmark_task_sources` has the cause columns yet: one select of them, at most one row. An error naming
+ * a cause column means the migration is not applied (false); any other error throws, as every read here does.
+ */
+export async function causeColumnsReady(db: TaskTableDb): Promise<boolean> {
+  const { error } = await db.from("cse_benchmark_task_sources").select(STAFF_CAUSE_COLUMNS).range(0, 0);
+  if (!error) return true;
+  const message = typeof error === "object" && error && "message" in error ? String((error as { message: unknown }).message) : String(error);
+  if (message.includes("staff_cause")) return false;
+  throw new Error("read failed");
+}
+
+/** A stored cause, from a source row read with STAFF_CAUSE_COLUMNS; null for none, an unknown key, or a validated row. */
+export function storedCause(source: Record<string, unknown>): CauseDetail | null {
+  if (source.validation_status === "validated" || !isCauseKey(source.staff_cause)) return null;
+  return { key: source.staff_cause as CauseKey, note: text(source.staff_cause_note), by: text(source.staff_cause_by), at: text(source.staff_cause_at) };
+}
 
 async function pages(query: (from: number, to: number) => TaskTableQuery): Promise<Array<Record<string, unknown>>> {
   const rows: Array<Record<string, unknown>> = [];
@@ -173,15 +198,20 @@ function status(value: unknown): TaskTableRow["validationStatus"] {
   return value === "validated" || value === "rejected" ? value : "candidate";
 }
 
+/** What the list route sends: the rows, and whether the cause columns exist (the Cause column and filter show only then). */
+export type TaskTable = { rows: TaskTableRow[]; causeReady: boolean };
+
 /**
  * One row per current task of the course: every benchmark source whose submission is the active attempt
  * (`superseded_at is null`), every assignment, newest submission first. Throws on a read error.
  */
-export async function loadTaskTable(db: TaskTableDb, courseId: string): Promise<TaskTableRow[]> {
+export async function loadTaskTable(db: TaskTableDb, courseId: string): Promise<TaskTable> {
+  const causeReady = await causeColumnsReady(db);
+  const sourceColumns = `id,instance_id,user_id,assignment_submission_id,task_slot,validation_status,flags${causeReady ? ",staff_cause" : ""}`;
   const [submissions, sources, members, roles, consent] = await Promise.all([
     pages((from, to) => db.from("cse_assignment_submissions").select(`id,user_id,assignment_number,submitted_at,${TASK_TABLE_SNAPSHOT_PATHS}`)
       .eq("course_id", courseId).is("superseded_at", null).order("id").range(from, to)),
-    pages((from, to) => db.from("cse_benchmark_task_sources").select("id,instance_id,user_id,assignment_submission_id,task_slot,validation_status,flags")
+    pages((from, to) => db.from("cse_benchmark_task_sources").select(sourceColumns)
       .eq("course_id", courseId).order("id").range(from, to)),
     pages((from, to) => db.from("cse_course_memberships").select("user_id,ucsc_email").eq("course_id", courseId).order("user_id").range(from, to)),
     pages((from, to) => db.from("cse_course_roles").select("email").eq("course_id", courseId).order("email").range(from, to)),
@@ -233,11 +263,13 @@ export async function loadTaskTable(db: TaskTableDb, courseId: string): Promise<
       extraCodePrs: snapshot?.extraCodePrs ?? 0,
       hasReport: hasReport(task),
       reportDate: text(task?.report_date),
+      cause: storedCause(source)?.key ?? null,
     };
   });
   // Newest submission first, then by assignment, email and slot, so the server's order is stable.
   const submittedAt = (row: TaskTableRow) => String(current.get(row.submissionId)?.submitted_at ?? "");
-  return rows.sort((a, b) => submittedAt(b).localeCompare(submittedAt(a)) || a.assignment - b.assignment || a.email.localeCompare(b.email) || a.slot - b.slot);
+  rows.sort((a, b) => submittedAt(b).localeCompare(submittedAt(a)) || a.assignment - b.assignment || a.email.localeCompare(b.email) || a.slot - b.slot);
+  return { rows, causeReady };
 }
 
 /** One task position's staff-change paths: the chosen PR without its `before` diff details, and each extra PR without its diff. */
@@ -300,7 +332,8 @@ export function reportScores(report: unknown): ReportScore[] | null {
  * read error.
  */
 export async function loadTaskDetail(db: TaskTableDb, courseId: string, sourceId: string): Promise<TaskDetail | null> {
-  const sources = await pages((from, to) => db.from("cse_benchmark_task_sources").select("id,instance_id,assignment_submission_id,task_slot,validation_status,flags")
+  const causeReady = await causeColumnsReady(db);
+  const sources = await pages((from, to) => db.from("cse_benchmark_task_sources").select(`id,instance_id,assignment_submission_id,task_slot,validation_status,flags${causeReady ? `,${STAFF_CAUSE_COLUMNS}` : ""}`)
     .eq("course_id", courseId).eq("id", sourceId).order("id").range(from, to));
   const source = sources[0];
   if (!source) return null;
@@ -352,6 +385,8 @@ export async function loadTaskDetail(db: TaskTableDb, courseId: string, sourceId
     hasReport: hasReport(task),
     reportDate: text(task.report_date),
     grade: grades[0] ? taskGradeFrom(grades[0]) : null,
+    cause: causeReady ? storedCause(source) : null,
+    causeReady,
     scores: hasReport(task) ? reportScores(task.repo_metrics) : null,
   };
 }

@@ -53,6 +53,8 @@ export type TaskTableRow = {
   hasReport: boolean;
   /** The stored report's own date (`analysis_timestamp`); null when it has none. */
   reportDate: string | null;
+  /** The cause staff set on a task that is not validated (#468); null when none is set, or when the task is validated. */
+  cause: CauseKey | null;
 };
 
 // ---- Plain words ----
@@ -79,6 +81,7 @@ export const TASK_TABLE_TEXT = {
   consentCountsNote: "A download holds a validated task only when its student consented.",
   validatedConsented: (count: number) => `Validated and consented: ${count}`,
   validatedNotConsented: (count: number) => `Validated, not consented: ${count}`,
+  causeSplitNotSet: (count: number) => `${count} not set`,
   tableHeading: "Tasks",
   tableIntro: "This table joins each benchmark task to its grade and its validation result. The grade, coverage and gold check are shown here only and are not in the downloads.",
   showing: (shown: number, total: number) => `Showing ${shown} of ${total} ${total === 1 ? "task" : "tasks"}`,
@@ -101,6 +104,9 @@ export const TASK_TABLE_TEXT = {
   consentYes: "Yes",
   consentNo: "No",
   consentNotYet: "Not yet",
+  causeLabel: "Cause",
+  causeAny: "Any",
+  causeNotSetFilter: "Not set",
   changedLabel: "Changed by staff",
   changedAny: "Any",
   changedYes: "Yes",
@@ -119,6 +125,7 @@ export const TASK_TABLE_TEXT = {
     consent: "Consent",
     task: "Task",
     status: "Status",
+    cause: "Cause",
     coverage: "Coverage",
     gold: "Gold check",
     grade: "Final grade",
@@ -135,6 +142,7 @@ export const TASK_TABLE_TEXT = {
   goldHelp: "Harbor is the format coding agents are run in. The gold check builds this task as a Harbor task and applies the student's own change. Passed means the task's tests pass there, so the task can be solved as packaged. Not run means it has not been tried yet. The Harbor download holds only tasks that passed.",
   scoreHelp: "How good the task is as a benchmark item. It is separate from the student's grade and never changes it. Not scored yet.",
   includeHelp: "Staff's decision to put the task in the benchmark or leave it out, with a reason. Not decided yet.",
+  causeHelp: "Why a task that is not validated cannot be used, as staff found it. Set it in the opened row. It changes nothing else: not the status, not a grade, not a download. \"Not set\" in the filter finds the tasks still to look at.",
   notSet: "Not set",
   // Cells.
   provingTests: (count: number) => `${count} proving ${count === 1 ? "test" : "tests"}`,
@@ -197,6 +205,20 @@ export const TASK_TABLE_TEXT = {
   extraNote: "The benchmark row is built from the main PR and these PRs, in merge order.",
   reasonLine: (reason: string) => `Reason: ${reason || "none given"}`,
   byLine: (who: string, date: string) => `By ${who} on ${date}.`,
+  causeHeading: "Cause",
+  causeIntro: "Why this task cannot be used, as staff found it. It changes nothing else: not the status, not a grade, not a download.",
+  causeSelectLabel: "Cause",
+  causeNotSet: "Not set",
+  causeNoteLabel: "Note",
+  causeNotePlaceholder: "A short note (optional)",
+  causeNoteTooLong: (max: number) => `The note can be at most ${max} characters.`,
+  causeSave: "Save",
+  causeSaving: "Saving…",
+  causeSaved: "Saved.",
+  causeSaveFailed: (message: string) => `The cause could not be saved: ${message}`,
+  causeTakes: (text: string) => `What it would take: ${text}`,
+  causeSetBy: (who: string, date: string) => `Set by ${who} on ${date}.`,
+  causeNoteLine: (note: string) => `Note: ${note}`,
   reviewLink: "Open the review page",
   reportLink: "Open the Repo Metrics report",
   reportBeforeChange: "This report is from the original submission, before the staff change.",
@@ -270,6 +292,46 @@ export const RESULTS: readonly ResultRow[] = [
 ];
 
 const RESULT_BY_KEY = new Map(RESULTS.map((result) => [result.key, result]));
+
+/** A cause staff set on a task that is not validated (#468). The keys are the migration's check constraint. */
+export type CauseKey = "manual_tests_only" | "outside_pr" | "earlier_sprint" | "needs_outside_files" | "waiting_on_student" | "other";
+
+/** `label`: the select, the Cause cell and the filter. `takes`: what it would take to use the task. `counted`: the box's split ("5 tested by hand"). */
+export type CauseRow = { key: CauseKey; label: string; takes: string; counted: string };
+
+/** Every cause, in the select's and the box's order. */
+export const CAUSES: readonly CauseRow[] = [
+  { key: "manual_tests_only", label: "Tested by hand, no automated tests", takes: "Tests would have to be written", counted: "tested by hand" },
+  { key: "outside_pr", label: "Tests or code pushed with no pull request", takes: "Nothing we can do from the site", counted: "with no pull request" },
+  { key: "earlier_sprint", label: "Code is from an earlier sprint", takes: "Nothing; this PR only adds tests", counted: "with code from an earlier sprint" },
+  { key: "needs_outside_files", label: "Tests need files that are in none of the task's PRs", takes: "Nothing we can do from the site", counted: "needing files from outside its PRs" },
+  { key: "waiting_on_student", label: "Waiting on the student", takes: "An answer from the student", counted: "waiting on the student" },
+  { key: "other", label: "Other (see the note)", takes: "See the note", counted: "other" },
+];
+
+/** The longest note a cause can carry (the migration's check). */
+export const CAUSE_NOTE_MAX = 200;
+
+const CAUSE_BY_KEY = new Map(CAUSES.map((cause) => [cause.key, cause]));
+
+export function isCauseKey(value: unknown): value is CauseKey {
+  return typeof value === "string" && CAUSE_BY_KEY.has(value as CauseKey);
+}
+
+/** The cause's label; "" for none. */
+export function causeLabel(key: CauseKey | null): string {
+  return key ? CAUSE_BY_KEY.get(key)?.label ?? key : "";
+}
+
+/** What it would take to use a task with this cause. */
+export function causeTakes(key: CauseKey): string {
+  return CAUSE_BY_KEY.get(key)?.takes ?? "";
+}
+
+/** The Cause cell: the label, or empty. A validated row never has one (the list route sends none). */
+export function causeCell(row: Pick<TaskTableRow, "validationStatus" | "cause">): string {
+  return row.validationStatus === "validated" ? "" : causeLabel(row.cause);
+}
 
 /** The result row each validator reason belongs to, for a rejection (`validation_reason:`) and a last run (`validation_attempt:`) alike. */
 export const REASON_RESULT: Record<string, StatusKey> = {
@@ -406,6 +468,21 @@ export function summarize(rows: readonly TaskTableRow[]): { lines: SummaryLine[]
     line.tasks.push(row);
   }
   return { lines: lines.filter((line) => line.count > 0 || ALWAYS_SHOWN.includes(line.key)), total: rows.length };
+}
+
+/**
+ * The causes behind a line, under its count (#468): "5 tested by hand, 2 with no pull request, 1 not set", in the
+ * causes' order, with the line's tasks that have none as "not set". Null when none of its tasks has a cause.
+ */
+export function causeSplit(line: Pick<SummaryLine, "tasks">): string | null {
+  const shown = line.tasks.map((task) => causeCell(task) ? task.cause : null);
+  if (!shown.some(Boolean)) return null;
+  const parts = CAUSES.flatMap((cause) => {
+    const count = shown.filter((key) => key === cause.key).length;
+    return count ? [`${count} ${cause.counted}`] : [];
+  });
+  const notSet = shown.filter((key) => key === null).length;
+  return [...parts, ...(notSet ? [TASK_TABLE_TEXT.causeSplitNotSet(notSet)] : [])].join(", ");
 }
 
 /** The small text under a count, only when it holds both decided and last-run tasks: "3 decided, 6 from the last run". */
@@ -562,9 +639,18 @@ export function flagText(flag: string): string {
 export type People = "students" | "staff" | "everyone";
 export type Changed = "any" | "yes" | "no";
 export type ConsentFilter = "any" | ConsentValue;
-export type Filters = { assignment: number | "all"; team: string | "all"; status: StatusKey | "all"; consent: ConsentFilter; changed: Changed; people: People; search: string };
+/** The Cause filter: any row; "not_set", a row that is not validated and has no cause (still to look at); or one cause. */
+export type CauseFilter = "any" | "not_set" | CauseKey;
+export type Filters = { assignment: number | "all"; team: string | "all"; status: StatusKey | "all"; cause: CauseFilter; consent: ConsentFilter; changed: Changed; people: People; search: string };
 
-export const DEFAULT_FILTERS: Filters = { assignment: "all", team: "all", status: "all", consent: "any", changed: "any", people: "students", search: "" };
+export const DEFAULT_FILTERS: Filters = { assignment: "all", team: "all", status: "all", cause: "any", consent: "any", changed: "any", people: "students", search: "" };
+
+/** The Cause filter alone. */
+export function matchesCause(row: Pick<TaskTableRow, "validationStatus" | "cause">, filter: CauseFilter): boolean {
+  if (filter === "any") return true;
+  if (filter === "not_set") return row.validationStatus !== "validated" && !row.cause;
+  return row.validationStatus !== "validated" && row.cause === filter;
+}
 
 /** What the table searches: the email, the team (`owner/repo`) and the task as the Task cell shows it. */
 function searchText(row: TaskTableRow): string {
@@ -580,6 +666,7 @@ export function matchesFilters(row: TaskTableRow, filters: Filters): boolean {
   if (filters.assignment !== "all" && row.assignment !== filters.assignment) return false;
   if (filters.team !== "all" && row.team !== filters.team) return false;
   if (filters.status !== "all" && statusKey(row) !== filters.status) return false;
+  if (!matchesCause(row, filters.cause)) return false;
   if (filters.consent !== "any" && row.consent !== filters.consent) return false;
   if (filters.changed !== "any" && changedByStaff(row) !== (filters.changed === "yes")) return false;
   if (!matchesPeople(row, filters.people)) return false;
@@ -604,10 +691,10 @@ export function teamOptions(rows: readonly TaskTableRow[]): string[] {
   return all.sort((a, b) => teamName(a).toLowerCase().localeCompare(teamName(b).toLowerCase()) || a.toLowerCase().localeCompare(b.toLowerCase()));
 }
 
-export type TaskSortKey = "assignment" | "team" | "who" | "consent" | "task" | "status" | "coverage" | "gold" | "grade" | "staffChanges" | "repo";
+export type TaskSortKey = "assignment" | "team" | "who" | "consent" | "task" | "status" | "cause" | "coverage" | "gold" | "grade" | "staffChanges" | "repo";
 export type TaskSort = { key: TaskSortKey; direction: "asc" | "desc" } | null;
 
-export const TASK_SORT_KEYS: readonly TaskSortKey[] = ["assignment", "team", "who", "consent", "task", "status", "coverage", "gold", "grade", "staffChanges", "repo"];
+export const TASK_SORT_KEYS: readonly TaskSortKey[] = ["assignment", "team", "who", "consent", "task", "status", "cause", "coverage", "gold", "grade", "staffChanges", "repo"];
 
 /** Numeric columns sort descending first, like the Submissions table's scores. */
 const NUMERIC_KEYS: readonly TaskSortKey[] = ["coverage", "grade", "repo"];
@@ -629,6 +716,8 @@ function sortValue(row: TaskTableRow, key: TaskSortKey): string | number | null 
       const result = rowResult(row);
       return statusRank(result.key) * 10 + KIND_RANK[result.kind];
     }
+    // The causes' order; a row with none goes last.
+    case "cause": return causeCell(row) ? CAUSES.findIndex((cause) => cause.key === row.cause) : null;
     case "coverage": return coveragePercent(row);
     case "gold": return row.gold === "passed" ? 0 : row.gold === "failed" ? 1 : null;
     case "grade": return row.grade ? row.grade.total : null;
@@ -702,12 +791,33 @@ export type TaskDetail = {
   reportDate: string | null;
   /** The task's grade with each box's final points; null when it has no grade yet. */
   grade: TaskGrade | null;
+  /** The cause staff set (#468); null when none is set, the task is validated, or the columns are not there yet. */
+  cause: CauseDetail | null;
+  /** The cause columns exist (the migration is applied): only then is the cause control shown. */
+  causeReady: boolean;
   /**
    * Commit Habits, Testing, Code Quality and Code Complexity from the stored report, worked out on the server. Null
    * with no report, or when the stored report could not be scored. The report itself is never sent.
    */
   scores: ReportScore[] | null;
 };
+
+/** A stored cause, as the opened row shows it and the cause route returns it. */
+export type CauseDetail = { key: CauseKey; note: string | null; by: string | null; at: string | null };
+
+/** The lines under the cause control when a cause is set: what it would take, the note, and "Set by … on …". */
+export function causeLines(cause: CauseDetail | null): string[] {
+  if (!cause) return [];
+  const lines = [TASK_TABLE_TEXT.causeTakes(causeTakes(cause.key))];
+  if (cause.note) lines.push(TASK_TABLE_TEXT.causeNoteLine(cause.note));
+  if (cause.by || cause.at) lines.push(TASK_TABLE_TEXT.causeSetBy(cause.by ?? "staff", longDate(cause.at) ?? cause.at ?? TASK_TABLE_TEXT.dateUnknown));
+  return lines;
+}
+
+/** Whether the opened row shows the cause control: the columns exist and the task is not validated. */
+export function showsCauseControl(detail: Pick<TaskDetail, "validationStatus" | "causeReady">): boolean {
+  return detail.causeReady && detail.validationStatus !== "validated";
+}
 
 /** One changed code file of a stored coverage run. `covered` and `executable` are null when the run does not hold them. */
 export type CoverageFileDetail = { path: string; state: "run" | "not_run" | "not_measured" | "no_code"; covered: number | null; executable: number | null };
