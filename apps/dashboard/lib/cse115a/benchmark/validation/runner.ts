@@ -13,6 +13,7 @@ import { aptInstallCommand } from "@/lib/cse115a/benchmark/validation/environmen
 import { NODE_TEST_REPORTER_SOURCE } from "@/lib/cse115a/benchmark/validation/nodeTestReporter";
 import { PYTEST_REPORTER_MODULE, PYTEST_REPORTER_SOURCE } from "@/lib/cse115a/benchmark/validation/pytestReporter";
 import { serviceProvenance, type Service } from "@/lib/cse115a/benchmark/validation/services";
+import { patchStepFiles } from "@/lib/cse115a/benchmark/validation/patchFiles";
 import { parseNodeTestReport, parseVitestReport, type VitestReport } from "@/lib/cse115a/benchmark/validation/testIds";
 
 /** Which repository state to run: base; base + test_patch; base + test_patch + patch. */
@@ -145,9 +146,11 @@ export function containerScript(plan: RunPlan, state: State): string {
     `git checkout -q -f ${plan.baseCommit}`,
     "git clean -fdq",
   ];
-  // Patches go on before the install, so a dependency or lockfile the student added is installed.
-  if (state !== "r0") lines.push("git apply --whitespace=nowarn /patches/test.diff");
-  if (state === "r2") lines.push("git apply --whitespace=nowarn /patches/fix.diff");
+  // Patches go on before the install, so a dependency or lockfile the student added is installed. A patch in which a
+  // file repeats (a row built from several PRs, #466) is applied in steps, one file per step (patchStepFiles).
+  const apply = (name: string, patch: string) => patchStepFiles(name, patch).map((step) => `git apply --whitespace=nowarn /patches/${step.name}`);
+  if (state !== "r0") lines.push(...apply("test.diff", plan.testPatch));
+  if (state === "r2") lines.push(...apply("fix.diff", plan.patch));
   const installs = plan.installSteps?.length ? plan.installSteps : [{ dir: plan.installDir, command: plan.installCommand }];
   if (plan.systemPackages?.length) lines.push(installGuard(aptInstallCommand(plan.systemPackages)));
   for (const step of installs) lines.push(sub(step.dir), installGuard(step.command));
@@ -283,8 +286,7 @@ export class DockerSuiteRunner implements SuiteRunner {
   private async runContainer<T>(plan: RunPlan, state: State, name: string, collect: (patches: string) => Promise<T>): Promise<T> {
     const patches = await mkdtemp(join(tmpdir(), "hecate-validate-"));
     try {
-      await writeFile(join(patches, "test.diff"), plan.testPatch);
-      await writeFile(join(patches, "fix.diff"), plan.patch);
+      for (const step of [...patchStepFiles("test.diff", plan.testPatch), ...patchStepFiles("fix.diff", plan.patch)]) await writeFile(join(patches, step.name), step.text);
       await writeFile(join(patches, "run.sh"), containerScript(plan, state));
       await writeFile(join(patches, "reporter.mjs"), NODE_TEST_REPORTER_SOURCE);
       await writeFile(join(patches, `${PYTEST_REPORTER_MODULE}.py`), PYTEST_REPORTER_SOURCE);

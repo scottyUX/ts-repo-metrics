@@ -1,5 +1,5 @@
 import type { AssignmentSubmissionStatus } from "@/lib/cse115a/server";
-import type { SubmissionSnapshot } from "@/lib/cse115a/submissionSnapshot";
+import { inMergeOrder, type SubmissionSnapshot } from "@/lib/cse115a/submissionSnapshot";
 import type { TaskGrade } from "@/lib/cse115a/grader/gradeTask";
 import { buildInstance, type BenchmarkInstance, type BuildFlag } from "@/lib/cse115a/benchmark/buildInstance";
 import type { RepoCopyResult, RepoCopyTask } from "@/lib/cse115a/benchmark/repoCopy";
@@ -25,7 +25,8 @@ export type Submission = {
 /** What requeueRepoCopy found and did with the submission's repo_copy job. */
 export type RepoCopyRequeue = "inserted" | "reset" | "already queued" | "running";
 /** One captured task: its instance, the capture flags, and the PR merge commit it was captured from. */
-export type BenchmarkSave = { slot: number; instance: BenchmarkInstance; flags: BuildFlag[]; mergeCommit: string };
+/** `extraMergeCommits` (#466): the merge commits of the task's extra PRs, in merge order; missing or empty: none. */
+export type BenchmarkSave = { slot: number; instance: BenchmarkInstance; flags: BuildFlag[]; mergeCommit: string; extraMergeCommits?: string[] };
 
 export const MAX_ATTEMPTS = 3;
 const BASE_BACKOFF_MS = 60_000;
@@ -115,6 +116,7 @@ async function runBenchmark(store: JobStore, job: Job, env: Record<string, strin
   const rows = await Promise.all(tasks.map(async (task) => ({
     slot: task.slot,
     mergeCommit: task.pr.mergeCommitSha,
+    extraMergeCommits: inMergeOrder(task.extraCodePrs ?? []).map((extra) => extra.mergeCommitSha),
     ...buildInstance(task, submission.assignment_number, await store.loadRepoMetrics(task.analysisResultId), studentEmail,
       { prHoldsTwoTasks: prHoldsMoreThanThisTask(tasks, task) }),
   })));

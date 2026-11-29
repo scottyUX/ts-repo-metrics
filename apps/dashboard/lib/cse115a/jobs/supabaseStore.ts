@@ -1,6 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { BenchmarkInstance } from "@/lib/cse115a/benchmark/buildInstance";
-import { planBenchmarkSave, snapshotCopyRefs, snapshotMergeCommit, type SourceUpsert, type StoredSource } from "./benchmarkSave";
+import { planBenchmarkSave, snapshotCopyRefs, snapshotExtraCodePrs, snapshotMergeCommit, type SourceUpsert, type StoredSource } from "./benchmarkSave";
 import type { Job, JobStore, RepoCopyRequeue, Submission } from "./runner";
 
 function check(error: { message: string } | null, what: string) {
@@ -142,11 +142,12 @@ export function supabaseJobStore(db: SupabaseClient): JobStore {
         .select("instance_id,assignment_submission_id,task_slot,validation_status,flags,cse_assignment_submissions(snapshot)")
         .in("instance_id", rows.map((row) => row.instance.instance_id));
       check(readError, "read stored benchmark sources");
-      type Row = Omit<StoredSource, "merge_commit"> & { cse_assignment_submissions: { snapshot: unknown } | null };
+      type Row = Omit<StoredSource, "merge_commit" | "extra_merge_commits"> & { cse_assignment_submissions: { snapshot: unknown } | null };
       const stored: StoredSource[] = ((data ?? []) as unknown as Row[]).map(({ cse_assignment_submissions: sub, ...source }) => ({
         ...source,
         flags: source.flags ?? [],
         merge_commit: snapshotMergeCommit(sub?.snapshot, source.task_slot),
+        extra_merge_commits: snapshotExtraCodePrs(sub?.snapshot, source.task_slot).map((extra) => extra.merge_commit),
       }));
       const plan = planBenchmarkSave(submission, rows, stored, new Date().toISOString());
       await writeBenchmarkRows(db, plan.tasks, plan.sources);

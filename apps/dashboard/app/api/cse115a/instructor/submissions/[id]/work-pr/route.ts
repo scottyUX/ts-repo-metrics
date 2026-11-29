@@ -98,7 +98,7 @@ export async function POST(request: Request, { params }: Params): Promise<NextRe
     const db = supabaseWorkPrDb(getSupabase());
     const gh = courseRepoReader(STAFF_READER_LOGIN);
     const result = change.kind === "addExtra" || change.kind === "removeExtra"
-      ? await runExtraPrChange(db, gh, submission, change, { by: guard.identity.email })
+      ? await runExtraPrChange(db, gh, submission, change, { by: guard.identity.email, repoCopies: repoCopiesEnabled() })
       : await runWorkPrChange(db, gh, submission, change, { by: guard.identity.email, repoCopies: repoCopiesEnabled() });
     return result.ok ? NextResponse.json(result.body) : NextResponse.json({ error: result.error }, { status: result.status });
   } catch (error) {

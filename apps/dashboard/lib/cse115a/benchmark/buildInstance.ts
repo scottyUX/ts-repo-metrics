@@ -1,5 +1,5 @@
-import { isAiToolPath, parseDiffFiles, splitPatch } from "@/lib/cse115a/diff";
-import type { TaskSnapshot } from "@/lib/cse115a/submissionSnapshot";
+import { isAiToolPath, parseDiffFiles, splitPatch, type SplitPatch } from "@/lib/cse115a/diff";
+import { inMergeOrder, type TaskSnapshot } from "@/lib/cse115a/submissionSnapshot";
 import { extractAddedTests } from "./extractTests";
 import type { HarborEnv } from "./validation/harbor";
 import type { ValidationDetail } from "./validation/writeback";
@@ -57,8 +57,9 @@ export type BuildFlag = "base_commit_from_pr_base" | "base_commit_from_first_com
   /** Staff chose the PR that holds this task's code (#431): the row is built like a paired task's from that PR. */
   | "work_pr_chosen_by_staff"
   /**
-   * Staff added extra PRs for this task's code (#437). The row is still built from the main PR only; the extra PRs
-   * are recorded in the source's submission snapshot (snapshotExtraCodePrs in jobs/benchmarkSave.ts).
+   * Staff added extra PRs for this task's code (#437). The row is built from the main PR and its extra PRs, in merge
+   * order (#466): `patch` and `test_patch` hold the main PR's files, then each extra PR's. The extra PRs are recorded
+   * in the source's submission snapshot (snapshotExtraCodePrs in jobs/benchmarkSave.ts).
    */
   | "extra_code_prs";
 
@@ -89,19 +90,45 @@ function hintsText(task: TaskSnapshot): string {
  * `studentEmail` is the submitting student's address, used to find and remove their identifiers.
  * `prHoldsTwoTasks`: this task's PR adds more than one task file, so `patch` also holds another task file's work.
  */
+/**
+ * One PR's diff as a row takes it: AI-tool folders are not the task's work, so the row leaves them out (#384), and nor
+ * are task files under docs/tasks/, whose text is already the problem statement (#382). Graders are not affected: they
+ * read the diffs, not this row. A diff without such files is split exactly as before.
+ */
+function rowPatches(diff: string): { split: SplitPatch; aiToolFilesDropped: boolean; taskFilesDropped: boolean } {
+  const files = parseDiffFiles(diff);
+  const kept = files.filter((file) => !isAiToolPath(file.path) && !isTaskFolderPath(file.path));
+  return {
+    split: splitPatch(kept.length < files.length ? kept.map((file) => file.text).join("") : diff),
+    aiToolFilesDropped: files.some((file) => isAiToolPath(file.path)),
+    taskFilesDropped: files.some((file) => isTaskFolderPath(file.path)),
+  };
+}
+
+/**
+ * The row's patches (#466): the main PR's diff, then each extra PR's (#437) in merge order, each taken by rowPatches.
+ * `patch` is the main PR's code files, then each extra PR's; `test_patch` the same for test files. A file two PRs change
+ * appears once per PR, in that order: a later PR's diff of it is relative to the earlier one's result, so the hunks are
+ * never merged. A task without extra PRs gives exactly the main PR's split.
+ */
+function combinedPatches(task: TaskSnapshot): { patch: string; testPatch: string; aiToolFilesDropped: boolean; taskFilesDropped: boolean; diffTruncated: boolean } {
+  const parts = [{ diff: task.diff, truncated: task.diffTruncated }, ...inMergeOrder(task.extraCodePrs ?? []).map((extra) => ({ diff: extra.diff, truncated: extra.diffTruncated }))]
+    .map((part) => ({ ...rowPatches(part.diff), truncated: part.truncated }));
+  return {
+    patch: parts.map((part) => part.split.patch).join(""),
+    testPatch: parts.map((part) => part.split.testPatch).join(""),
+    aiToolFilesDropped: parts.some((part) => part.aiToolFilesDropped),
+    taskFilesDropped: parts.some((part) => part.taskFilesDropped),
+    diffTruncated: parts.some((part) => part.truncated),
+  };
+}
+
 export function buildInstance(
   task: TaskSnapshot, assignmentNumber: number, repoMetrics: unknown, studentEmail: string | null = null,
   options: { prHoldsTwoTasks?: boolean } = {},
 ): { instance: BenchmarkInstance; flags: BuildFlag[] } {
   const ids = identifiersFor(task, studentEmail);
-  // AI-tool folders are not the task's work, so the row leaves them out (#384), and nor are task files under
-  // docs/tasks/, whose text is already the problem statement (#382). Graders are not affected: they read
-  // task.diff, not this row. A diff without such files is split exactly as before.
-  const files = parseDiffFiles(task.diff);
-  const aiToolFilesDropped = files.some((file) => isAiToolPath(file.path));
-  const taskFilesDropped = files.some((file) => isTaskFolderPath(file.path));
-  const kept = files.filter((file) => !isAiToolPath(file.path) && !isTaskFolderPath(file.path));
-  const split = splitPatch(kept.length < files.length ? kept.map((file) => file.text).join("") : task.diff);
+  const { aiToolFilesDropped, taskFilesDropped, diffTruncated, ...split } = combinedPatches(task);
   const patch = scrubPatch(split.patch, ids);
   const testPatch = scrubPatch(split.testPatch, ids);
   const failToPass = extractAddedTests(testPatch.patch);
@@ -118,7 +145,8 @@ export function buildInstance(
     flags.push("task_file_not_first");
   }
   if (task.diffError || !task.diff) flags.push("diff_missing");
-  if (task.diffTruncated) flags.push("diff_truncated");
+  // The main PR's diff or an extra PR's was cut off.
+  if (diffTruncated) flags.push("diff_truncated");
   if (!split.testPatch) flags.push("no_test_patch");
   if (!split.patch) flags.push("no_source_patch");
   if (split.testPatch && failToPass.length === 0) flags.push("no_tests_found");
@@ -133,7 +161,7 @@ export function buildInstance(
   if (task.taskFilePr) flags.push("task_file_from_other_pr");
   // Staff chose the PR the code comes from (#431); the student submitted another PR, which holds the task file.
   if (task.workPrChoice) flags.push("work_pr_chosen_by_staff");
-  // Staff added extra PRs for the code (#437); patch and test_patch are still the main PR's.
+  // Staff added extra PRs for the code (#437); patch and test_patch are the main PR's and theirs, in merge order (#466).
   if (task.extraCodePrs?.length) flags.push("extra_code_prs");
   return {
     instance: {

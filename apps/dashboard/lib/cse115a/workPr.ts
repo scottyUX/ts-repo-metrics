@@ -187,11 +187,29 @@ export function extrasFirstMessage(extraPrNumbers: number[]): string {
   return `This task has extra PRs for its code (${prList(extraPrNumbers)}). Remove them first, then change or undo the main PR.`;
 }
 
-/** #437: what the preview of an extra PR says will happen to the task's benchmark row. */
-export function extraBenchmarkLine(row: "candidate" | "validated" | "rejected" | null): string {
-  return row === null
-    ? `This task has no benchmark row yet. When it gets one, it is built from the main PR only and carries the flag ${EXTRA_CODE_PRS_FLAG}.`
-    : `Its benchmark row stays ${row}, built from the main PR only (its patches don't change); it carries the flag ${EXTRA_CODE_PRS_FLAG}.`;
+/** "the main PR and 2 extra PRs", or "the main PR only" with none (#466). */
+function mainAndExtras(extraCount: number): string {
+  return extraCount === 0 ? "the main PR only" : `the main PR and ${extraCount} extra PR${extraCount === 1 ? "" : "s"}`;
+}
+
+/**
+ * #437, #466: what the preview of an extra PR says will happen to the task's benchmark row. `action` is the re-capture
+ * plan's for a task with a row (null for none); `extraCount` is how many extra PRs the task has after the change.
+ */
+export function extraBenchmarkLine(row: "candidate" | "validated" | "rejected" | null, action: BenchmarkOutcome | null, extraCount: number): string {
+  const from = mainAndExtras(extraCount);
+  if (row === null || action === null) return `This task has no benchmark row yet. When it gets one, it is built from ${from}${extraCount ? `, in merge order, and carries the flag ${EXTRA_CODE_PRS_FLAG}` : ""}.`;
+  if (action === "keep") return `Its benchmark row stays ${row}: ${from} ${extraCount ? "give" : "gives"} the same patches as the row has, so it is kept as it is.`;
+  if (action === "back_to_candidate") return `Its benchmark row will be rebuilt from ${from} and go back to candidate (it is ${row} now).`;
+  return `Its benchmark row will be rebuilt from ${from} and stay a candidate.`;
+}
+
+/** #466: what a remove did to the task's benchmark row, after WORK_PR_TEXT.extraRemoved (a remove has no preview). */
+export function extraRowDoneLine(action: BenchmarkOutcome, row: "candidate" | "validated" | "rejected" | null, extraCount: number): string {
+  const from = mainAndExtras(extraCount);
+  if (action === "keep") return `Its benchmark row stays ${row ?? "validated"}: ${from} ${extraCount ? "give" : "gives"} the same patches.`;
+  if (action === "back_to_candidate") return `Its benchmark row was rebuilt from ${from} and went back to candidate.`;
+  return `Its benchmark row was rebuilt from ${from}.`;
 }
 
 /** #437: a file the extra PR changes that the main PR or an earlier extra PR also changes. */
@@ -233,7 +251,7 @@ export const WORK_PR_TEXT = {
   readOnly: "This attempt was unlocked and is read-only.",
   // #437: extra PRs for the task's code.
   extraHeading: "Add another PR that holds part of this task's code",
-  extraIntro: "The task keeps its main PR. The AI reads the main PR's diff and then each extra PR's, in merge order. The benchmark row, the stored copy and \"Get the code\" stay the main PR's. Nothing is regraded until you press Regrade.",
+  extraIntro: "The task keeps its main PR. The AI reads the main PR's diff and then each extra PR's, in merge order, and the benchmark row is built from them in the same order. The stored copy and \"Get the code\" stay the main PR's. Nothing is regraded until you press Regrade.",
   extraListHeading: "Extra PRs for this task's code",
   extraAdd: "Add this PR",
   confirmExtra: (pr: number) => `Yes, add PR #${pr} to this task's code`,

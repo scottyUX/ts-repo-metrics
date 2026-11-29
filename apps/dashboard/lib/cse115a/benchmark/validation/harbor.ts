@@ -15,6 +15,7 @@
 
 import { aptInstallCommand, CONTAINER_ENV, installPlan, PYTEST_REPORTER_FILE, type Environment, type NodeSource, type Runner, type TestStep } from "@/lib/cse115a/benchmark/validation/environment";
 import { NODE_TEST_REPORTER_SOURCE } from "@/lib/cse115a/benchmark/validation/nodeTestReporter";
+import { patchStepFiles } from "@/lib/cse115a/benchmark/validation/patchFiles";
 import { PYTEST_REPORTER_MODULE, PYTEST_REPORTER_SOURCE } from "@/lib/cse115a/benchmark/validation/pytestReporter";
 import type { TaskRow, ValidationResult } from "@/lib/cse115a/benchmark/validation/validateTask";
 
@@ -333,15 +334,22 @@ export function buildHarborTask(input: HarborInput): Map<string, string> {
   ].join("\n"));
   if (database) files.set("environment/docker-compose.yaml", sidecarCompose(database));
 
+  // A patch in which a file repeats (a row built from several PRs, #466) ships as steps applied in order
+  // (patchStepFiles); a patch with no repeated file is one fix.diff and one test.diff, as before.
+  const fixSteps = patchStepFiles("fix.diff", row.patch);
+  const testSteps = patchStepFiles("test.diff", row.test_patch);
+  const applyTests = testSteps.length === 1
+    ? "git apply --whitespace=nowarn /tests/test.diff"
+    : `{ ${testSteps.map((step) => `git apply --whitespace=nowarn /tests/${step.name}`).join(" && ")}; }`;
   files.set("solution/solve.sh", [
     "#!/bin/bash",
     "# Oracle: apply the reference fix (the student's patch).",
     "set -e",
     "cd /app",
-    "git apply --whitespace=nowarn /solution/fix.diff",
+    ...fixSteps.map((step) => `git apply --whitespace=nowarn /solution/${step.name}`),
     "",
   ].join("\n"));
-  files.set("solution/fix.diff", row.patch);
+  for (const step of fixSteps) files.set(`solution/${step.name}`, step.text);
 
   // The validator's reporters live in /patches; the task ships them in /tests.
   const pytestDir = PYTEST_REPORTER_FILE.slice(0, PYTEST_REPORTER_FILE.lastIndexOf("/"));
@@ -354,7 +362,7 @@ export function buildHarborTask(input: HarborInput): Map<string, string> {
     "# Verifier: add the task's tests, run the suite the way the validator did, grade against expected.json.",
     "mkdir -p /logs/verifier",
     "cd /app",
-    "git apply --whitespace=nowarn /tests/test.diff || { echo 'test patch did not apply' >&2; echo 0 > /logs/verifier/reward.txt; exit 0; }",
+    `${applyTests} || { echo 'test patch did not apply' >&2; echo 0 > /logs/verifier/reward.txt; exit 0; }`,
     ...env.install_steps.map((step) => `${sub(step.cwd)} && (${step.command}) || true`),
     // The CI schema step, from the repository root, after the installs, as the validator ran it.
     ...(database?.schema_command ? ["cd /app", `bash -eo pipefail -c ${shellQuote(database.schema_command)} || echo 'schema step failed' >&2`] : []),
@@ -366,7 +374,7 @@ export function buildHarborTask(input: HarborInput): Map<string, string> {
     "cat /logs/verifier/summary.txt",
     "",
   ].join("\n"));
-  files.set("tests/test.diff", row.test_patch);
+  for (const step of testSteps) files.set(`tests/${step.name}`, step.text);
   files.set("tests/expected.json", JSON.stringify(expected, null, 2) + "\n");
   if (python) {
     files.set(`${PYTEST_PLUGIN_DIR.slice(1)}/${PYTEST_REPORTER_MODULE}.py`, PYTEST_REPORTER_SOURCE);

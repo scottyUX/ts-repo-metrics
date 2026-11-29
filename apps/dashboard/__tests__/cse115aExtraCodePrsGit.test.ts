@@ -3,13 +3,14 @@
 // is the diff from `git merge-base A B` to B, so the fake GitHub below answers every compare that way; the add is
 // the real one, against a fake database. Names, repos and PR numbers are made up.
 import { execFile } from "node:child_process";
-import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { promisify } from "node:util";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { buildInstance } from "@/lib/cse115a/benchmark/buildInstance";
 import { runExtraPrChange } from "@/lib/cse115a/benchmark/extraCodePrs";
+import { withPatchedWorktree } from "@/lib/cse115a/benchmark/validation/runRow";
 import type { WorkPrDb } from "@/lib/cse115a/benchmark/workPrChoice";
 import { parseDiffFiles } from "@/lib/cse115a/diff";
 import { gradeTestsPass, lastMergedChecks } from "@/lib/cse115a/grader/deterministic";
@@ -147,13 +148,21 @@ describe("#437 on real git: a main PR and one extra PR", () => {
     expect(files(input.testPatch)).toEqual(["src/__tests__/fan.test.ts"]);
     expect(input.notes[0]).toContain("PR #10 plus PR #12");
 
-    // The benchmark row: the main PR only, with the flag.
+    // The benchmark row (#466): the main PR's code then PR #12's, PR #12's tests, the main PR's base, with the flag.
     const built = buildInstance(saved, 4, null);
-    expect(built.instance).toEqual(buildInstance(task, 4, null).instance);
-    expect(files(built.instance.patch)).toEqual(["src/fan.ts"]);
-    expect(built.instance.patch).not.toContain("max");
-    expect(built.instance.test_patch).toBe("");
+    expect(files(buildInstance(task, 4, null).instance.patch)).toEqual(["src/fan.ts"]);
+    expect(files(built.instance.patch)).toEqual(["src/fan.ts", "src/fan.ts"]);
+    expect(built.instance.patch).toContain("+export const max = 3;");
+    expect(files(built.instance.test_patch)).toEqual(["src/__tests__/fan.test.ts"]);
+    expect(built.instance.FAIL_TO_PASS).toEqual(["src/__tests__/fan.test.ts::has a max"]);
+    expect(built.instance.base_commit).toBe(task.baseCommit);
     expect(built.flags).toContain("extra_code_prs");
+    // The validator applies it at the main PR's base and gets PR #12's src/fan.ts, without the teammate's door.
+    await withPatchedWorktree(repo, built.instance.base_commit, [built.instance.test_patch, built.instance.patch], async (tree) => {
+      expect(await readFile(join(tree, "src/fan.ts"), "utf8")).toBe("export const speed = 1;\nexport const max = 3;\n");
+      expect(await readFile(join(tree, "src/__tests__/fan.test.ts"), "utf8")).toContain("has a max");
+      await expect(readFile(join(tree, "src/door.ts"), "utf8")).rejects.toThrow();
+    });
 
     // Tests pass: PR #12's merge commit, the last merged, holds all of the code.
     const last = lastMergedChecks(saved)!;
