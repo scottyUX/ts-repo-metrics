@@ -119,7 +119,8 @@ export const TASK_TABLE_TEXT = {
   consentYes: "Yes",
   consentNo: "No",
   consentNotYet: "Not yet",
-  causeLabel: "Cause",
+  // The reason staff set (#468) is called "Why" wherever a person reads it (#470); "cause" stays an internal name.
+  causeLabel: "Why",
   causeAny: "Any",
   causeNotSetFilter: "Not set",
   changedLabel: "Changed by staff",
@@ -141,7 +142,6 @@ export const TASK_TABLE_TEXT = {
     task: "Task",
     taskFile: "Task file",
     status: "Status",
-    cause: "Cause",
     runTime: "Run time",
     coverage: "Coverage",
     gold: "Gold check",
@@ -166,7 +166,6 @@ export const TASK_TABLE_TEXT = {
   taskFileHeading: "Task file",
   noTaskFile: "Not recorded",
   runTimeHelp: "How long the validator took to run this task's tests, all runs added up, from its validated result. \"Not recorded\" means the task is not validated, or its result was written before run times were kept.",
-  causeHelp: "Why a task that is not validated cannot be used, as staff found it. Set it in the opened row. It changes nothing else: not the status, not a grade, not a download. \"Not set\" in the filter finds the tasks still to look at.",
   notSet: "Not set",
   // Cells.
   provingTests: (count: number) => `${count} proving ${count === 1 ? "test" : "tests"}`,
@@ -240,9 +239,8 @@ export const TASK_TABLE_TEXT = {
   extraNote: "The benchmark row is built from the main PR and these PRs, in merge order.",
   reasonLine: (reason: string) => `Reason: ${reason || "none given"}`,
   byLine: (who: string, date: string) => `By ${who} on ${date}.`,
-  causeHeading: "Cause",
-  causeIntro: "Why this task cannot be used, as staff found it. It changes nothing else: not the status, not a grade, not a download.",
-  causeSelectLabel: "Cause",
+  causeHeading: "Why",
+  causeIntro: "Why this task cannot be used. For the benchmark only; it does not change a grade or a download.",
   causeNotSet: "Not set",
   causeNoteLabel: "Note",
   causeNotePlaceholder: "A short note (optional)",
@@ -250,7 +248,7 @@ export const TASK_TABLE_TEXT = {
   causeSave: "Save",
   causeSaving: "Saving…",
   causeSaved: "Saved.",
-  causeSaveFailed: (message: string) => `The cause could not be saved: ${message}`,
+  causeSaveFailed: (message: string) => `This could not be saved: ${message}`,
   causeTakes: (text: string) => `What it would take: ${text}`,
   causeSetBy: (who: string, date: string) => `Set by ${who} on ${date}.`,
   causeNoteLine: (note: string) => `Note: ${note}`,
@@ -331,17 +329,20 @@ const RESULT_BY_KEY = new Map(RESULTS.map((result) => [result.key, result]));
 /** A cause staff set on a task that is not validated (#468). The keys are the migration's check constraint. */
 export type CauseKey = "manual_tests_only" | "outside_pr" | "earlier_sprint" | "needs_outside_files" | "waiting_on_student" | "other";
 
-/** `label`: the select, the Cause cell and the filter. `takes`: what it would take to use the task. `counted`: the box's split ("5 tested by hand"). */
-export type CauseRow = { key: CauseKey; label: string; takes: string; counted: string };
+/**
+ * `label`: the select and the filter. `short`: the line under the Status cell's result (#470), short enough not to
+ * wrap badly in that column. `takes`: what it would take to use the task. `counted`: the box's split ("5 tested by hand").
+ */
+export type CauseRow = { key: CauseKey; label: string; short: string; takes: string; counted: string };
 
 /** Every cause, in the select's and the box's order. */
 export const CAUSES: readonly CauseRow[] = [
-  { key: "manual_tests_only", label: "Tested by hand, no automated tests", takes: "Tests would have to be written", counted: "tested by hand" },
-  { key: "outside_pr", label: "Tests or code pushed with no pull request", takes: "Nothing we can do from the site", counted: "with no pull request" },
-  { key: "earlier_sprint", label: "Code is from an earlier sprint", takes: "Nothing; this PR only adds tests", counted: "with code from an earlier sprint" },
-  { key: "needs_outside_files", label: "Tests need files that are in none of the task's PRs", takes: "Nothing we can do from the site", counted: "needing files from outside its PRs" },
-  { key: "waiting_on_student", label: "Waiting on the student", takes: "An answer from the student", counted: "waiting on the student" },
-  { key: "other", label: "Other (see the note)", takes: "See the note", counted: "other" },
+  { key: "manual_tests_only", label: "Tested by hand, no automated tests", short: "Tested by hand", takes: "Tests would have to be written", counted: "tested by hand" },
+  { key: "outside_pr", label: "Tests or code pushed with no pull request", short: "Pushed with no pull request", takes: "Nothing we can do from the site", counted: "with no pull request" },
+  { key: "earlier_sprint", label: "Code is from an earlier sprint", short: "Code from an earlier sprint", takes: "Nothing; this PR only adds tests", counted: "with code from an earlier sprint" },
+  { key: "needs_outside_files", label: "Tests need files that are in none of the task's PRs", short: "Needs files from outside its PRs", takes: "Nothing we can do from the site", counted: "needing files from outside its PRs" },
+  { key: "waiting_on_student", label: "Waiting on the student", short: "Waiting on the student", takes: "An answer from the student", counted: "waiting on the student" },
+  { key: "other", label: "Other (see the note)", short: "Other (see the note)", takes: "See the note", counted: "other" },
 ];
 
 /** The longest note a cause can carry (the migration's check). */
@@ -353,19 +354,27 @@ export function isCauseKey(value: unknown): value is CauseKey {
   return typeof value === "string" && CAUSE_BY_KEY.has(value as CauseKey);
 }
 
-/** The cause's label; "" for none. */
-export function causeLabel(key: CauseKey | null): string {
-  return key ? CAUSE_BY_KEY.get(key)?.label ?? key : "";
-}
-
 /** What it would take to use a task with this cause. */
 export function causeTakes(key: CauseKey): string {
   return CAUSE_BY_KEY.get(key)?.takes ?? "";
 }
 
-/** The Cause cell: the label, or empty. A validated row never has one (the list route sends none). */
-export function causeCell(row: Pick<TaskTableRow, "validationStatus" | "cause">): string {
-  return row.validationStatus === "validated" ? "" : causeLabel(row.cause);
+/** The cause a row shows: its own, or none on a validated row (the list route sends none for one either). */
+export function shownCause(row: Pick<TaskTableRow, "validationStatus" | "cause">): CauseKey | null {
+  return row.validationStatus === "validated" ? null : row.cause;
+}
+
+/** The line under the Status cell's result (#470): the cause's short form, or null. */
+export function causeShort(row: Pick<TaskTableRow, "validationStatus" | "cause">): string | null {
+  const key = shownCause(row);
+  return key ? CAUSE_BY_KEY.get(key)?.short ?? key : null;
+}
+
+/** Where a row's cause sorts within one status (#470): the causes' order, a row with none after them. */
+function causeRank(row: Pick<TaskTableRow, "validationStatus" | "cause">): number {
+  const key = shownCause(row);
+  const index = key ? CAUSES.findIndex((cause) => cause.key === key) : -1;
+  return index >= 0 ? index : CAUSES.length;
 }
 
 /** The result row each validator reason belongs to, for a rejection (`validation_reason:`) and a last run (`validation_attempt:`) alike. */
@@ -513,7 +522,7 @@ export function summarize(rows: readonly TaskTableRow[]): { lines: SummaryLine[]
  * causes' order, with the line's tasks that have none as "not set". Null when none of its tasks has a cause.
  */
 export function causeSplit(line: Pick<SummaryLine, "tasks">): string | null {
-  const shown = line.tasks.map((task) => causeCell(task) ? task.cause : null);
+  const shown = line.tasks.map(shownCause);
   if (!shown.some(Boolean)) return null;
   const parts = CAUSES.flatMap((cause) => {
     const count = shown.filter((key) => key === cause.key).length;
@@ -549,14 +558,16 @@ export function consentCounts(rows: readonly Pick<TaskTableRow, "validationStatu
 /**
  * The Status cell: the result's words; for a validated row, the number of proving tests, then the flaky tests and the
  * tests the test patch removed when there are any (#468: Flaky is folded in here, since the table is already wide).
+ * Since #470 a row that is not validated and has a cause set shows the cause's short form as `reason`, a line of its
+ * own below `detail`; a validated row never does, even with one stored.
  */
-export function statusCell(row: TaskTableRow): { label: string; detail: string | null } {
+export function statusCell(row: TaskTableRow): { label: string; detail: string | null; reason: string | null } {
   const result = rowResult(row);
-  if (result.key !== "validated") return { label: resultText(result), detail: null };
+  if (result.key !== "validated") return { label: resultText(result), detail: null, reason: causeShort(row) };
   const parts = [TASK_TABLE_TEXT.provingTests(row.provingTests)];
   if (row.flaky > 0) parts.push(TASK_TABLE_TEXT.flakyTests(row.flaky));
   if (row.removedTests > 0) parts.push(TASK_TABLE_TEXT.removedTests(row.removedTests));
-  return { label: resultText(result), detail: parts.join(" · ") };
+  return { label: resultText(result), detail: parts.join(" · "), reason: null };
 }
 
 /** The Run time cell: "2 min 5 s", "45 s", or "Not recorded". */
@@ -748,13 +759,13 @@ export function flagText(flag: string): string {
 export type People = "students" | "staff" | "everyone";
 export type Changed = "any" | "yes" | "no";
 export type ConsentFilter = "any" | ConsentValue;
-/** The Cause filter: any row; "not_set", a row that is not validated and has no cause (still to look at); or one cause. */
+/** The Why filter: any row; "not_set", a row that is not validated and has no cause (still to look at); or one cause. */
 export type CauseFilter = "any" | "not_set" | CauseKey;
 export type Filters = { assignment: number | "all"; team: string | "all"; status: StatusKey | "all"; cause: CauseFilter; consent: ConsentFilter; changed: Changed; people: People; search: string };
 
 export const DEFAULT_FILTERS: Filters = { assignment: "all", team: "all", status: "all", cause: "any", consent: "any", changed: "any", people: "students", search: "" };
 
-/** The Cause filter alone. */
+/** The Why filter alone. */
 export function matchesCause(row: Pick<TaskTableRow, "validationStatus" | "cause">, filter: CauseFilter): boolean {
   if (filter === "any") return true;
   if (filter === "not_set") return row.validationStatus !== "validated" && !row.cause;
@@ -800,10 +811,10 @@ export function teamOptions(rows: readonly TaskTableRow[]): string[] {
   return all.sort((a, b) => teamName(a).toLowerCase().localeCompare(teamName(b).toLowerCase()) || a.toLowerCase().localeCompare(b.toLowerCase()));
 }
 
-export type TaskSortKey = "assignment" | "team" | "who" | "consent" | "task" | "taskFile" | "status" | "cause" | "runTime" | "coverage" | "gold" | "grade" | "staffChanges" | "repo";
+export type TaskSortKey = "assignment" | "team" | "who" | "consent" | "task" | "taskFile" | "status" | "runTime" | "coverage" | "gold" | "grade" | "staffChanges" | "repo";
 export type TaskSort = { key: TaskSortKey; direction: "asc" | "desc" } | null;
 
-export const TASK_SORT_KEYS: readonly TaskSortKey[] = ["assignment", "team", "who", "consent", "task", "taskFile", "status", "cause", "runTime", "coverage", "gold", "grade", "staffChanges", "repo"];
+export const TASK_SORT_KEYS: readonly TaskSortKey[] = ["assignment", "team", "who", "consent", "task", "taskFile", "status", "runTime", "coverage", "gold", "grade", "staffChanges", "repo"];
 
 /** Numeric columns sort descending first, like the Submissions table's scores. */
 const NUMERIC_KEYS: readonly TaskSortKey[] = ["taskFile", "runTime", "coverage", "grade", "repo"];
@@ -826,8 +837,6 @@ function sortValue(row: TaskTableRow, key: TaskSortKey): string | number | null 
       const result = rowResult(row);
       return statusRank(result.key) * 10 + KIND_RANK[result.kind];
     }
-    // The causes' order; a row with none goes last.
-    case "cause": return causeCell(row) ? CAUSES.findIndex((cause) => cause.key === row.cause) : null;
     case "runTime": return row.seconds !== null && Number.isFinite(row.seconds) && row.seconds >= 0 ? row.seconds : null;
     case "coverage": return coveragePercent(row);
     case "gold": return row.gold === "passed" ? 0 : row.gold === "failed" ? 1 : null;
@@ -843,7 +852,8 @@ function sortValue(row: TaskTableRow, key: TaskSortKey): string | number | null 
 
 /**
  * The rows in the chosen order, as sortRows.ts does it: rows with no value for the column go last in either
- * direction, ties keep the server's order, and `null` keeps the server's order.
+ * direction, ties keep the server's order, and `null` keeps the server's order. Within one status (#470), rows with a
+ * cause come first, in the causes' order, in either direction.
  */
 export function sortTaskRows(rows: readonly TaskTableRow[], sort: TaskSort): TaskTableRow[] {
   if (!sort) return [...rows];
@@ -855,7 +865,9 @@ export function sortTaskRows(rows: readonly TaskTableRow[], sort: TaskSort): Tas
       if (a.value === null) return 1;
       if (b.value === null) return -1;
       const compared = typeof a.value === "string" ? a.value.localeCompare(b.value as string) : a.value - (b.value as number);
-      return compared !== 0 ? sign * compared : a.index - b.index;
+      if (compared !== 0) return sign * compared;
+      if (sort.key === "status") return causeRank(a.row) - causeRank(b.row) || a.index - b.index;
+      return a.index - b.index;
     })
     .map((item) => item.row);
 }

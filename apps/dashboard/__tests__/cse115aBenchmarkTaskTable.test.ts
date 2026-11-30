@@ -11,7 +11,7 @@ import { createElement, isValidElement, type ReactElement, type ReactNode } from
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
-  sectionItems, taskFileCounts, taskFileText, wordCount, untestedNote, runTimeText, CAUSE_NOTE_MAX, causeCell, causeLabel, causeLines, CAUSES, causeSplit, isCauseKey, matchesCause, showsCauseControl,
+  sectionItems, taskFileCounts, taskFileText, wordCount, untestedNote, runTimeText, CAUSE_NOTE_MAX, causeLines, causeShort, CAUSES, causeSplit, isCauseKey, matchesCause, showsCauseControl,
   ATTEMPT_FLAG_PREFIX, changedByStaffLines, consentCell, countSplit, coverageFileLine, coverageNotes, matchesPeople, taskListLine, taskListRows, type CoverageDetail, type StatusKey, consentCounts, coverageCell, DEFAULT_FILTERS, FLAG_TEXT, flagText, goldCell, gradeBoxes, gradeBoxLines, gradeCell,
   matchesFilters, nextTaskSort, REASON_FLAG_PREFIX, REASON_RESULT, repoCell, reportDateText, RESULTS, sortTaskRows, staffChangeLines, statusCell, statusHelpLines,
   statusKey, summarize, TASK_SORT_KEYS, TASK_TABLE_TEXT, taskCell, visibleRows, withStatus,
@@ -26,7 +26,7 @@ import { ATTEMPT_FLAG_PREFIX as WRITEBACK_ATTEMPT_PREFIX, REASON_FLAG_PREFIX as 
 import { ATTEMPT_REASONS } from "@/lib/cse115a/benchmark/validation/attempts";
 import { noCodeFromFlags } from "@/lib/cse115a/noCodePr";
 import { TASK_POINTS } from "@/lib/cse115a/rubric";
-import { CauseSectionView, columnsFor, COLUMNS, GradeSection, Header, OpenedRow, ScoresSection, StatusHelp, SummaryBoxView, TaskCells, TaskDetailView, TaskFilters, TestsSection } from "@/components/cse115a/instructor/BenchmarkTaskTable";
+import { CauseSectionView, COLUMNS, GradeSection, Header, OpenedRow, ScoresSection, StatusHelp, SummaryBoxView, TaskCells, TaskDetailView, TaskFilters, TestsSection } from "@/components/cse115a/instructor/BenchmarkTaskTable";
 import { HelpTip, HelpTipView, nextTipOpen, tipPosition, type TipEvent } from "@/components/cse115a/instructor/HelpTip";
 import { GET as listGet } from "@/app/api/cse115a/instructor/courses/[slug]/benchmark/tasks/route";
 import { GET as detailGet } from "@/app/api/cse115a/instructor/courses/[slug]/benchmark/tasks/[id]/route";
@@ -392,13 +392,13 @@ describe("2. table rows from the list route", () => {
 
 describe("2. each column's wording", () => {
   it("Status: validated with its proving tests, each candidate kind, rejected", () => {
-    expect(statusCell(row({ validationStatus: "validated", provingTests: 3 }))).toEqual({ label: "Validated", detail: "3 proving tests" });
-    expect(statusCell(row({ validationStatus: "validated", provingTests: 1 }))).toEqual({ label: "Validated", detail: "1 proving test" });
+    expect(statusCell(row({ validationStatus: "validated", provingTests: 3 }))).toEqual({ label: "Validated", detail: "3 proving tests", reason: null });
+    expect(statusCell(row({ validationStatus: "validated", provingTests: 1 }))).toEqual({ label: "Validated", detail: "1 proving test", reason: null });
     expect(statusCell(row({ flags: ["task_files_dropped", "no_source_patch", "no_test_patch"] })).label).toBe("No code in the submitted PR");
     expect(statusCell(row({ flags: ["no_test_patch"] })).label).toBe("No tests in the PR");
     expect(statusCell(row()).label).toBe("Not tried yet");
-    expect(statusCell(row({ validationStatus: "rejected", flags: ["validation_reason:env_unsupported"] }))).toEqual({ label: "Not accepted: repository type not supported", detail: null });
-    expect(statusCell(row({ flags: ["validation_attempt:env_error"] }))).toEqual({ label: "No result yet · last run: our run failed", detail: null });
+    expect(statusCell(row({ validationStatus: "rejected", flags: ["validation_reason:env_unsupported"] }))).toEqual({ label: "Not accepted: repository type not supported", detail: null, reason: null });
+    expect(statusCell(row({ flags: ["validation_attempt:env_error"] }))).toEqual({ label: "No result yet · last run: our run failed", detail: null, reason: null });
   });
 
   it("Coverage: measured, partly measured, not measured, and untested files", () => {
@@ -753,7 +753,7 @@ describe("4. Consent column and counts (#449, three values since #452)", () => {
 
   it("the headings and their order (#452); Consent follows Who and sorts", () => {
     expect(COLUMNS.map((column) => column.label)).toEqual([
-      "Sprint", "Team", "Who", "Consent", "Task", "Task file", "Status", "Cause", "Run time", "Coverage", "Final grade", "Score", "Gold check", "Include", "Repo", "Staff changes",
+      "Sprint", "Team", "Who", "Consent", "Task", "Task file", "Status", "Run time", "Coverage", "Final grade", "Score", "Gold check", "Include", "Repo", "Staff changes",
     ]);
     expect(COLUMNS.find((column) => column.id === "consent")!.sort).toBe("consent");
   });
@@ -813,9 +813,9 @@ describe("4. wording: Sprint, Coverage, the line under Tasks (#449, #454)", () =
 describe("4. help on the headings (#449)", () => {
   const header = () => renderToStaticMarkup(createElement("table", null, createElement(Header, { sort: null, onSort: () => {} })));
 
-  it("Status, Cause, Run time, Coverage, Score, Gold check, Include and Repo have a ? button pointing at their panel", () => {
+  it("Status, Run time, Coverage, Score, Gold check, Include and Repo have a ? button pointing at their panel", () => {
     const markup = header();
-    for (const [id, label] of [["status", "Status"], ["cause", "Cause"], ["runTime", "Run time"], ["coverage", "Coverage"], ["score", "Score"], ["gold", "Gold check"], ["include", "Include"], ["repo", "Repo"]]) {
+    for (const [id, label] of [["status", "Status"], ["runTime", "Run time"], ["coverage", "Coverage"], ["score", "Score"], ["gold", "Gold check"], ["include", "Include"], ["repo", "Repo"]]) {
       expect(markup).toContain(`<button type="button" aria-label="What ${label} means" aria-describedby="help-${id}"`);
       expect(markup).toMatch(new RegExp(`<span id="help-${id}" role="tooltip" hidden=""`));
     }
@@ -1328,14 +1328,36 @@ describe("7. a cause set by staff (#468)", () => {
     expect(isCauseKey(null)).toBe(false);
   });
 
-  it("the Cause cell shows the label, or nothing; never on a validated row", () => {
-    expect(causeCell(row({ cause: "earlier_sprint" }))).toBe("Code is from an earlier sprint");
-    expect(causeCell(row())).toBe("");
-    expect(causeCell(row({ validationStatus: "validated", cause: "other" }))).toBe("");
-    expect(causeLabel(null)).toBe("");
+  it("the Status cell: a reason on a task that is not validated is a line under the result; never on a validated row (#470)", () => {
+    // Validated, with a reason still stored: no reason line.
+    expect(statusCell(row({ validationStatus: "validated", provingTests: 2, cause: "other" }))).toEqual({ label: "Validated", detail: "2 proving tests", reason: null });
+    // Not validated, with a reason and without.
+    expect(statusCell(row({ flags: ["no_test_patch"], cause: "manual_tests_only" }))).toEqual({ label: "No tests in the PR", detail: null, reason: "Tested by hand" });
+    expect(statusCell(row({ flags: ["no_test_patch"] }))).toEqual({ label: "No tests in the PR", detail: null, reason: null });
+    // A last run and a decision keep their words; the reason is a line of its own.
+    expect(statusCell(row({ flags: [`${ATTEMPT_FLAG_PREFIX}env_error`], cause: "waiting_on_student" }))).toEqual({ label: "No result yet · last run: our run failed", detail: null, reason: "Waiting on the student" });
+    expect(statusCell(row({ validationStatus: "rejected", flags: ["validation_reason:no_test_patch"], cause: "outside_pr" })).reason).toBe("Pushed with no pull request");
+    expect(causeShort(row({ cause: "needs_outside_files" }))).toBe("Needs files from outside its PRs");
+    // Every reason has a short form, short enough for the Status column.
+    for (const cause of CAUSES) expect(cause.short.length).toBeGreaterThan(0);
+    for (const cause of CAUSES) expect(cause.short.length).toBeLessThanOrEqual(32);
   });
 
-  it("the Cause filter: Any, Not set (not validated and no cause), and each cause", () => {
+  it("the Status cell renders the reason in the small muted style, below the detail line", () => {
+    const statusTd = (item: TaskTableRow) => {
+      const markup = renderToStaticMarkup(createElement("table", null, createElement("tbody", null, createElement("tr", null, createElement(TaskCells, { row: item })))));
+      return markup.split("<td").slice(1)[COLUMNS.findIndex((column) => column.id === "status")]!;
+    };
+    const small = "<span class=\"block text-xs text-muted-foreground\">";
+    expect(statusTd(row({ flags: ["no_test_patch"], cause: "manual_tests_only" }))).toContain(`<span>No tests in the PR</span>${small}Tested by hand</span></td>`);
+    expect(statusTd(row({ flags: ["no_test_patch"] }))).toContain("<span>No tests in the PR</span></td>");
+    // A validated row with a reason stored: the detail line only.
+    const validated = statusTd(row({ validationStatus: "validated", provingTests: 1, flaky: 1, cause: "other" }));
+    expect(validated).toContain(`<span>Validated</span>${small}1 proving test · 1 flaky</span></td>`);
+    expect(validated).not.toContain("Other (see the note)");
+  });
+
+  it("the Why filter: Any, Not set (not validated and no reason), and each reason", () => {
     const rows = [
       row({ id: "a", cause: "manual_tests_only" }),
       row({ id: "b" }),
@@ -1351,14 +1373,27 @@ describe("7. a cause set by staff (#468)", () => {
     expect(ids("other")).toEqual([]);
     expect(matchesCause(row({ validationStatus: "validated", cause: "other" }), "other")).toBe(false);
     expect(DEFAULT_FILTERS.cause).toBe("any");
+    const markup = renderToStaticMarkup(createElement(TaskFilters, { rows, filters: DEFAULT_FILTERS, onChange: () => {}, causeReady: true }));
+    const select = markup.slice(markup.indexOf(">Why</span>"));
+    const options = [...select.slice(0, select.indexOf("</select>")).matchAll(/<option[^>]*>([^<]*)<\/option>/g)].map((match) => match[1]!.replaceAll("&#x27;", "'"));
+    expect(options).toEqual(["Any", "Not set", ...CAUSES.map((cause) => cause.label)]);
   });
 
-  it("sorts by cause in the list's order, rows with none last in either direction", () => {
-    const rows = [row({ id: "none" }), row({ id: "other", cause: "other" }), row({ id: "hand", cause: "manual_tests_only" }), row({ id: "valid", validationStatus: "validated", cause: "outside_pr" })];
-    expect(TASK_SORT_KEYS).toContain("cause");
-    expect(nextTaskSort(null, "cause")).toEqual({ key: "cause", direction: "asc" });
-    expect(sortTaskRows(rows, { key: "cause", direction: "asc" }).map((item) => item.id)).toEqual(["hand", "other", "none", "valid"]);
-    expect(sortTaskRows(rows, { key: "cause", direction: "desc" }).map((item) => item.id)).toEqual(["other", "hand", "none", "valid"]);
+  it("sorting by Status keeps the box's order; within one status, rows with a reason come first, in the reasons' order, both ways", () => {
+    const rows = [
+      row({ id: "t-none", flags: ["no_test_patch"] }),
+      row({ id: "t-other", flags: ["no_test_patch"], cause: "other" }),
+      row({ id: "valid", validationStatus: "validated", cause: "outside_pr" }),
+      row({ id: "t-hand", flags: ["no_test_patch"], cause: "manual_tests_only" }),
+      row({ id: "n-none" }),
+      row({ id: "n-wait", cause: "waiting_on_student" }),
+      row({ id: "t-hand-2", flags: ["no_test_patch"], cause: "manual_tests_only" }),
+    ];
+    const ids = (direction: "asc" | "desc") => sortTaskRows(rows, { key: "status", direction }).map((item) => item.id);
+    expect(ids("asc")).toEqual(["valid", "t-hand", "t-hand-2", "t-other", "t-none", "n-wait", "n-none"]);
+    expect(ids("desc")).toEqual(["n-wait", "n-none", "t-hand", "t-hand-2", "t-other", "t-none", "valid"]);
+    // The separate sort is gone.
+    expect(TASK_SORT_KEYS).not.toContain("cause");
   });
 
   it("the box shows a line's causes under its count, only when one of its tasks has a cause", () => {
@@ -1376,20 +1411,48 @@ describe("7. a cause set by staff (#468)", () => {
     expect(markup).toContain("5 tested by hand, 2 with no pull request, 1 not set");
   });
 
-  it("the Cause column follows Status, with help, and is left out while the columns are missing", () => {
-    const ids = COLUMNS.map((column) => column.id);
-    expect(ids.indexOf("cause")).toBe(ids.indexOf("status") + 1);
-    expect(COLUMNS.find((column) => column.id === "cause")).toMatchObject({ sort: "cause", label: "Cause", help: TASK_TABLE_TEXT.causeHelp });
-    expect(columnsFor(true)).toBe(COLUMNS);
-    expect(columnsFor(false).map((column) => column.id)).toEqual(ids.filter((id) => id !== "cause"));
-    const cells = (causeReady: boolean) => renderToStaticMarkup(createElement("table", null, createElement("tbody", null, createElement("tr", null, createElement(TaskCells, { row: row({ cause: "outside_pr" }), causeReady })))));
-    expect(cells(true).match(/<td/g)).toHaveLength(columnsFor(true).length);
-    expect(cells(true)).toContain("Tests or code pushed with no pull request");
-    expect(cells(false).match(/<td/g)).toHaveLength(columnsFor(false).length);
+  it("there is no column for it; the filter is left out while the columns are missing", () => {
+    expect(COLUMNS.map((column) => column.id)).not.toContain("cause");
+    const cells = renderToStaticMarkup(createElement("table", null, createElement("tbody", null, createElement("tr", null, createElement(TaskCells, { row: row({ cause: "outside_pr" }) })))));
+    expect(cells.match(/<td/g)).toHaveLength(COLUMNS.length);
+    expect(cells).toContain("Pushed with no pull request");
     const filters = (causeReady: boolean) => renderToStaticMarkup(createElement(TaskFilters, { rows: [row()], filters: DEFAULT_FILTERS, onChange: () => {}, causeReady }));
-    expect(filters(true)).toContain(">Cause</span>");
+    expect(filters(true)).toContain(">Why</span>");
     for (const cause of CAUSES) expect(filters(true)).toContain(`>${cause.label.replaceAll("'", "&#x27;")}</option>`);
-    expect(filters(false)).not.toContain(">Cause</span>");
+    expect(filters(false)).not.toContain(">Why</span>");
+  });
+
+  it("no text a person reads says \"cause\": the table, its help, the filters, the box and the opened row", async () => {
+    // Every page text and every reason's words.
+    for (const value of Object.values(TASK_TABLE_TEXT)) if (typeof value === "string") expect(value).not.toMatch(/cause/i);
+    for (const value of Object.values(TASK_TABLE_TEXT.columns)) expect(value).not.toMatch(/cause/i);
+    for (const cause of CAUSES) for (const text of [cause.label, cause.short, cause.takes, cause.counted]) expect(text).not.toMatch(/cause/i);
+    // The rendered table: the header with every help panel, rows with a reason, the filters, the box with a list open.
+    const rows = [row({ id: "a", flags: ["no_test_patch"], cause: "manual_tests_only" }), row({ id: "b", flags: ["no_test_patch"] }), row({ id: "c", validationStatus: "validated", cause: "other" })];
+    const markups = [
+      renderToStaticMarkup(createElement("table", null, createElement(Header, { sort: { key: "status", direction: "asc" }, onSort: () => {} }))),
+      ...rows.map((item) => renderToStaticMarkup(createElement("table", null, createElement("tbody", null, createElement("tr", null, createElement(TaskCells, { row: item })))))),
+      renderToStaticMarkup(createElement(TaskFilters, { rows, filters: DEFAULT_FILTERS, onChange: () => {}, causeReady: true })),
+      renderToStaticMarkup(createElement(TaskFilters, { rows, filters: { ...DEFAULT_FILTERS, cause: "not_set" }, onChange: () => {}, causeReady: true })),
+      renderToStaticMarkup(createElement(SummaryBoxView, { rows, people: "students", selected: "no_tests", open: "no_tests", onToggle: () => {}, idBase: "b", onPick: () => {} })),
+      renderToStaticMarkup(createElement(StatusHelp)),
+    ];
+    // The opened row with a reason set, and the control in each of its states.
+    Object.assign(state.tables.cse_benchmark_task_sources!.find((item) => item.id === "src-3")!, { staff_cause: "other", staff_cause_note: "A note.", staff_cause_by: "ta-one@ucsc.edu", staff_cause_at: "2026-11-28T10:00:00Z" });
+    const open = await detail("src-3");
+    expect(showsCauseControl(open)).toBe(true);
+    markups.push(renderToStaticMarkup(createElement(TaskDetailView, { detail: open })));
+    const view = (props: Partial<Parameters<typeof CauseSectionView>[0]>) => renderToStaticMarkup(createElement(CauseSectionView, {
+      detail: { id: "src-3", cause: open.cause }, draft: "other", note: "", save: { status: "idle" }, onDraft: () => {}, onNote: () => {}, onSave: () => {}, ...props,
+    }));
+    markups.push(view({}), view({ save: { status: "saving" } }), view({ save: { status: "saved" } }), view({ save: { status: "failed", message: "down" } }), view({ note: "x".repeat(201) }));
+    for (const markup of markups) expect(markup).not.toMatch(/cause/i);
+    // The control reads "Why", with its line, and its empty choice is still "Not set".
+    const control = view({ draft: "" });
+    expect(control).toContain(">Why</h4>");
+    expect(control).toContain("Why this task cannot be used. For the benchmark only; it does not change a grade or a download.");
+    expect(control).toMatch(/<select id="why-src-3" aria-labelledby="why-src-3-heading" aria-describedby="why-src-3-help"/);
+    expect(control).toContain("<option value=\"\" selected=\"\">Not set</option>");
   });
 
   it("the list sends each row's cause key, none for a validated row, and never the note, who or when", async () => {
@@ -1439,7 +1502,7 @@ describe("7. a cause set by staff (#468)", () => {
     const open = await detail("src-3");
     expect(open).toMatchObject({ causeReady: false, cause: null });
     expect(showsCauseControl(open)).toBe(false);
-    expect(renderToStaticMarkup(createElement(TaskDetailView, { detail: open }))).not.toContain(">Cause</h4>");
+    expect(renderToStaticMarkup(createElement(TaskDetailView, { detail: open }))).not.toContain(">Why</h4>");
     // Only the one check names the cause columns.
     for (const call of state.calls.filter((item) => item.columns.includes("staff_cause"))) expect(call.columns).toBe("staff_cause,staff_cause_note,staff_cause_by,staff_cause_at");
   });
@@ -1459,7 +1522,7 @@ describe("7. a cause set by staff (#468)", () => {
     expect(empty).toContain(`maxLength="${CAUSE_NOTE_MAX}"`);
     expect(empty).not.toContain("Set by");
     expect(view({ note: "x".repeat(201) })).toContain("The note can be at most 200 characters.");
-    expect(view({ save: { status: "failed", message: "down" } })).toContain("The cause could not be saved: down");
+    expect(view({ save: { status: "failed", message: "down" } })).toContain("This could not be saved: down");
     expect(causeLines({ key: "waiting_on_student", note: null, by: "prof-x@ucsc.edu", at: "2026-11-27T00:00:00Z" })).toEqual(["What it would take: An answer from the student", "Set by prof-x@ucsc.edu on Nov 27, 2026."]);
     expect(causeLines(null)).toEqual([]);
   });
@@ -1491,9 +1554,9 @@ describe("8. run time, flaky and removed tests (#468)", () => {
     expect(statusCell(row({ flaky: 2 })).detail).toBeNull();
   });
 
-  it("the Run time column follows Cause, with help; there is no Flaky column", () => {
+  it("the Run time column follows Status, with help; there is no Flaky column", () => {
     const ids = COLUMNS.map((column) => column.id);
-    expect(ids.indexOf("runTime")).toBe(ids.indexOf("cause") + 1);
+    expect(ids.indexOf("runTime")).toBe(ids.indexOf("status") + 1);
     expect(ids).not.toContain("flaky");
     expect(COLUMNS.find((column) => column.id === "runTime")).toMatchObject({ sort: "runTime", label: "Run time", help: TASK_TABLE_TEXT.runTimeHelp });
     const cell = renderToStaticMarkup(createElement("table", null, createElement("tbody", null, createElement("tr", null, createElement(TaskCells, { row: row({ seconds: 125 }) })))));

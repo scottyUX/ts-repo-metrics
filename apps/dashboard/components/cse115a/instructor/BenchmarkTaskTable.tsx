@@ -4,7 +4,7 @@ import Link from "next/link";
 import { Fragment, useEffect, useId, useMemo, useState, type ReactNode } from "react";
 import { REVIEW_TEXT, teamLink } from "@/lib/cse115a/reviewText";
 import {
-  assignmentOptions, runTimeText, taskFileText, CAUSE_NOTE_MAX, causeCell, causeLines, CAUSES, causeSplit, changedByStaffLines, consentCell, consentCounts, countSplit, showsCauseControl, coverageCell, coverageFileLine, coverageNotes, DEFAULT_FILTERS, flagText, goldCell,
+  assignmentOptions, runTimeText, taskFileText, CAUSE_NOTE_MAX, causeLines, CAUSES, causeSplit, changedByStaffLines, consentCell, consentCounts, countSplit, showsCauseControl, coverageCell, coverageFileLine, coverageNotes, DEFAULT_FILTERS, flagText, goldCell,
   gradeBoxLines, gradeCell, longDate, matchesPeople, metricsHref, nextTaskSort, repoCell, repoSourceLine, reportDateText, reviewHref, scoreText, staffChangeLines,
   statusCell, statusHelpLines, summarize, untestedNote, TASK_TABLE_TEXT, taskCell, taskListLine, taskListRows, teamOptions, visibleRows, withStatus,
   type CauseDetail, type CauseFilter, type CauseKey, type Changed, type ConsentFilter, type Filters, type People, type StatusKey, type SummaryLine, type TaskDetail, type TaskGrade, type TaskSort, type TaskSortKey, type TaskTableRow,
@@ -17,9 +17,10 @@ import { fetchJson } from "./shared";
 // The Benchmark page's summary of validation results (#444) and its table of every current task (#445), with the
 // Consented column, heading help, the two benchmark columns and the opened row's grade and scores (#449). Since #452
 // the box lists the tasks behind each count, Consent has three values and the opened row has "Tests and criteria";
-// #454 makes the box compact again and adds Collapse to the opened row's patch boxes. #468 adds the Cause column, its
-// filter, the causes under the box's counts, and the cause control in the opened row of a task that is not validated;
-// all four are left out until the cause columns exist (`causeReady`). Staff only.
+// #454 makes the box compact again and adds Collapse to the opened row's patch boxes. #468 adds the cause staff set: its
+// filter, the causes under the box's counts, and its control in the opened row of a task that is not validated; #470
+// shows it as a line in the Status cell instead of a column of its own, and calls it "Why" wherever a person reads it.
+// The filter and the control are left out until the cause columns exist (`causeReady`). Staff only.
 
 const T = TASK_TABLE_TEXT;
 const SELECT = "rounded-lg border border-input bg-background px-3 py-2";
@@ -41,7 +42,6 @@ export const COLUMNS: Column[] = [
   { id: "task", sort: "task", label: T.columns.task },
   { id: "taskFile", sort: "taskFile", label: T.columns.taskFile, help: T.taskFileHelp },
   { id: "status", sort: "status", label: T.columns.status, help: <StatusHelp /> },
-  { id: "cause", sort: "cause", label: T.columns.cause, help: T.causeHelp },
   // #468: Flaky is folded into the Status cell's line, since the table is wider than the page at 1280 pixels.
   { id: "runTime", sort: "runTime", label: T.columns.runTime, help: T.runTimeHelp },
   { id: "coverage", sort: "coverage", label: T.columns.coverage, help: T.coverageHelp },
@@ -53,11 +53,6 @@ export const COLUMNS: Column[] = [
   { id: "repo", sort: "repo", label: T.columns.repo, help: T.repoHelp },
   { id: "staffChanges", sort: "staffChanges", label: T.columns.staffChanges },
 ];
-
-/** The columns the table shows: every one, less Cause while its columns are not in the database (#468). */
-export function columnsFor(causeReady: boolean): Column[] {
-  return causeReady ? COLUMNS : COLUMNS.filter((column) => column.id !== "cause");
-}
 
 type SummaryProps = {
   /** The rows the People filter keeps: the box follows it. */
@@ -236,7 +231,7 @@ export function GradeBoxesPanel({ grade }: { grade: TaskGrade }) {
 }
 
 /** One row's cells, in column order. */
-export function TaskCells({ row, causeReady = true }: { row: TaskTableRow; causeReady?: boolean }) {
+export function TaskCells({ row }: { row: TaskTableRow }) {
   const team = teamLink(row.team);
   const task = taskCell(row);
   const status = statusCell(row);
@@ -254,8 +249,11 @@ export function TaskCells({ row, causeReady = true }: { row: TaskTableRow; cause
       <td className={`whitespace-nowrap px-3 py-3${row.consent === "yes" ? "" : " text-muted-foreground"}`}>{consentCell(row.consent)}</td>
       <td className="px-3 py-3"><span className="font-medium">{task.slot}</span>{task.name ? <span className="block text-xs text-muted-foreground">{task.name}</span> : null}</td>
       <td className={`px-3 py-3 text-xs tabular-nums${row.taskFile ? "" : " text-muted-foreground"}`}>{taskFileText(row.taskFile)}</td>
-      <td className="px-3 py-3"><span>{status.label}</span>{status.detail ? <span className="block text-xs text-muted-foreground">{status.detail}</span> : null}</td>
-      {causeReady ? <td className="px-3 py-3">{causeCell(row)}</td> : null}
+      <td className="px-3 py-3">
+        <span>{status.label}</span>
+        {status.detail ? <span className="block text-xs text-muted-foreground">{status.detail}</span> : null}
+        {status.reason ? <span className="block text-xs text-muted-foreground">{status.reason}</span> : null}
+      </td>
       <td className={`whitespace-nowrap px-3 py-3 tabular-nums${row.seconds === null ? " text-muted-foreground" : ""}`}>{runTimeText(row.seconds)}</td>
       <td className="px-3 py-3">
         <span className="tabular-nums">{coverage.main}</span>
@@ -380,27 +378,25 @@ type CauseSave = { status: "idle" } | { status: "saving" } | { status: "saved" }
 
 /**
  * The cause control (#468) without state: a select ("Not set" and the six causes), a one-line note, Save, and under it
- * what the stored cause would take, its note, and who set it when.
+ * what the stored cause would take, its note, and who set it when. Since #470 it reads "Why": the heading labels the
+ * select and the line under it describes it.
  */
 export function CauseSectionView({ detail, draft, note, save, onDraft, onNote, onSave }: {
   detail: Pick<TaskDetail, "id" | "cause">; draft: CauseKey | ""; note: string; save: CauseSave;
   onDraft: (next: CauseKey | "") => void; onNote: (next: string) => void; onSave: () => void;
 }) {
-  const selectId = `cause-${detail.id}`;
-  const noteId = `cause-note-${detail.id}`;
+  const selectId = `why-${detail.id}`;
+  const noteId = `why-note-${detail.id}`;
   const tooLong = note.trim().length > CAUSE_NOTE_MAX;
   return (
     <section aria-labelledby={`${selectId}-heading`} className="space-y-2 rounded-lg border border-border p-3">
       <h4 id={`${selectId}-heading`} className="font-medium">{T.causeHeading}</h4>
-      <p className="text-xs text-muted-foreground">{T.causeIntro}</p>
+      <p id={`${selectId}-help`} className="text-xs text-muted-foreground">{T.causeIntro}</p>
       <div className="flex flex-wrap items-end gap-3">
-        <label htmlFor={selectId} className="text-sm">
-          <span className="mb-1 block text-muted-foreground">{T.causeSelectLabel}</span>
-          <select id={selectId} value={draft} onChange={(event) => onDraft(event.target.value as CauseKey | "")} className={SELECT}>
-            <option value="">{T.causeNotSet}</option>
-            {CAUSES.map((cause) => <option key={cause.key} value={cause.key}>{cause.label}</option>)}
-          </select>
-        </label>
+        <select id={selectId} aria-labelledby={`${selectId}-heading`} aria-describedby={`${selectId}-help`} value={draft} onChange={(event) => onDraft(event.target.value as CauseKey | "")} className={`${SELECT} text-sm`}>
+          <option value="">{T.causeNotSet}</option>
+          {CAUSES.map((cause) => <option key={cause.key} value={cause.key}>{cause.label}</option>)}
+        </select>
         <label htmlFor={noteId} className="min-w-[16rem] flex-1 text-sm">
           <span className="mb-1 block text-muted-foreground">{T.causeNoteLabel}</span>
           <input id={noteId} type="text" value={note} maxLength={CAUSE_NOTE_MAX} onChange={(event) => onNote(event.target.value)} placeholder={T.causeNotePlaceholder} className={`${SELECT} w-full`} />
@@ -520,11 +516,11 @@ export function OpenedRow({ opened, raw, onRaw, causeUrl, onCause }: { opened: O
 }
 
 /** The header, as the Submissions table's: a sorting button per sortable column, and "?" help beside some. */
-export function Header({ sort, onSort, columns = COLUMNS }: { sort: TaskSort; onSort: (key: TaskSortKey) => void; columns?: Column[] }) {
+export function Header({ sort, onSort }: { sort: TaskSort; onSort: (key: TaskSortKey) => void }) {
   return (
     <thead className="border-b border-border text-xs uppercase tracking-wide text-muted-foreground">
       <tr>
-        {columns.map((column) => {
+        {COLUMNS.map((column) => {
           const active = column.sort && sort?.key === column.sort ? sort.direction : null;
           return (
             <th key={column.id} scope="col" aria-sort={column.sort ? (active === "asc" ? "ascending" : active === "desc" ? "descending" : "none") : undefined} className="px-3 py-3 align-bottom font-medium">
@@ -576,7 +572,7 @@ export function BenchmarkTaskTable({ slug }: { slug: string }) {
       .catch((caught: Error) => setOpened((current) => ({ ...current, [id]: { status: "failed", message: caught.message } })));
   }
 
-  /** A saved cause: the row's Cause cell and the opened row both show it at once. */
+  /** A saved cause: the row's Status cell and the opened row both show it at once. */
   function causeSaved(id: string, cause: CauseDetail | null) {
     setRows((current) => current?.map((item) => item.id === id ? { ...item, cause: cause?.key ?? null } : item) ?? current);
     setOpened((current) => {
@@ -584,8 +580,6 @@ export function BenchmarkTaskTable({ slug }: { slug: string }) {
       return entry?.status === "loaded" ? { ...current, [id]: { status: "loaded", detail: { ...entry.detail, cause } } } : current;
     });
   }
-
-  const columns = columnsFor(causeReady);
 
   if (error) return <p role="alert" className="rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive">{T.loadFailed(error)}</p>;
   if (!rows) return <p className="text-sm text-muted-foreground">{T.loading}</p>;
@@ -601,10 +595,10 @@ export function BenchmarkTaskTable({ slug }: { slug: string }) {
       <p className="text-sm text-muted-foreground" role="status">{T.showing(visible.length, rows.length)}</p>
       <div className="overflow-x-auto rounded-xl border border-border bg-card">
         <table className="w-full min-w-[1800px] text-left text-sm">
-          <Header sort={sort} onSort={(key) => setSort((current) => nextTaskSort(current, key))} columns={columns} />
+          <Header sort={sort} onSort={(key) => setSort((current) => nextTaskSort(current, key))} />
           <tbody className="divide-y divide-border">
-            {rows.length === 0 ? <tr><td colSpan={columns.length} className="px-3 py-6 text-muted-foreground">{T.noTasks}</td></tr> : null}
-            {rows.length > 0 && visible.length === 0 ? <tr><td colSpan={columns.length} className="px-3 py-6 text-muted-foreground">{T.noMatch}</td></tr> : null}
+            {rows.length === 0 ? <tr><td colSpan={COLUMNS.length} className="px-3 py-6 text-muted-foreground">{T.noTasks}</td></tr> : null}
+            {rows.length > 0 && visible.length === 0 ? <tr><td colSpan={COLUMNS.length} className="px-3 py-6 text-muted-foreground">{T.noMatch}</td></tr> : null}
             {visible.map((row) => {
               const isOpen = openId === row.id;
               const name = `${taskCell(row).slot} of ${row.email || "this student"}`;
@@ -613,9 +607,9 @@ export function BenchmarkTaskTable({ slug }: { slug: string }) {
                   <tr onClick={() => toggle(row.id)} className={`cursor-pointer align-top hover:bg-muted/40${isOpen ? " bg-muted/40" : ""}`}
                     aria-expanded={isOpen} aria-label={isOpen ? T.closeRow(name) : T.openRow(name)}
                     tabIndex={0} onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); toggle(row.id); } }}>
-                    <TaskCells row={row} causeReady={causeReady} />
+                    <TaskCells row={row} />
                   </tr>
-                  {isOpen ? <tr><td colSpan={columns.length} className="bg-background">{opened[row.id] ? <OpenedRow opened={opened[row.id]!} raw={raw} onRaw={setRaw} causeUrl={`${base}/${encodeURIComponent(row.id)}/cause`} onCause={(cause) => causeSaved(row.id, cause)} /> : null}</td></tr> : null}
+                  {isOpen ? <tr><td colSpan={COLUMNS.length} className="bg-background">{opened[row.id] ? <OpenedRow opened={opened[row.id]!} raw={raw} onRaw={setRaw} causeUrl={`${base}/${encodeURIComponent(row.id)}/cause`} onCause={(cause) => causeSaved(row.id, cause)} /> : null}</td></tr> : null}
                 </Fragment>
               );
             })}
