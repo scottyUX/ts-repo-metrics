@@ -77,6 +77,8 @@ export type TaskFileCounts = { words: number; criteria: SectionCount; specs: Sec
 
 /** Every page text of the table and the summary box, word for word. */
 export const TASK_TABLE_TEXT = {
+  // The Benchmark page's tiles (#470).
+  tilesNote: "Counts students' current attempts only.",
   summaryHeading: "Validation results",
   summaryNote: "Current attempts only: a task from an attempt that was later unlocked and submitted again is not counted. Each task is in one row. Show tasks lists them, each with a link to its review page.",
   summaryTotal: (total: number, people: People) => `Total: ${total} ${total === 1 ? "task" : "tasks"} (${PEOPLE_TOTAL[people]})`,

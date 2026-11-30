@@ -2,13 +2,14 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
+import { TASK_TABLE_TEXT } from "@/lib/cse115a/benchmark/taskTable";
 import { BenchmarkTaskTable } from "./BenchmarkTaskTable";
 import { RepoCopies } from "./RepoCopies";
 import { fetchJson, type StaffCourse } from "./shared";
 
 type Summary = {
   course: StaffCourse;
-  /** Current attempts only (#468), as the summary box and the table count them. */
+  /** Students' current attempts only (#468, #470), as the summary box counts them by default. */
   counts: { sources: number; instances: number; candidate: number; validated: number; rejected: number; consented: number; validatedConsented: number };
   exportEnabled: boolean;
 };
@@ -59,6 +60,7 @@ export function BenchmarkPanel({ slug }: { slug: string }) {
           </div>
         ))}
       </dl>
+      <p className="-mt-3 text-xs text-muted-foreground">{TASK_TABLE_TEXT.tilesNote}</p>
       <p className="text-sm text-muted-foreground">{consentTotals ? consentTotalsLine(consentTotals) : consentTotalsError ? `Research consent totals: ${consentTotalsError}` : "Research consent totals: loading…"}</p>
       {!summary.exportEnabled ? <p className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-sm">Export is off while CONSENT_APPROVED is false in lib/cse115a/consent.ts. Tasks are still captured, with personal information removed.</p> : null}
       <div className={`flex flex-wrap gap-3 ${summary.exportEnabled ? "" : "pointer-events-none opacity-50"}`} aria-disabled={!summary.exportEnabled}>

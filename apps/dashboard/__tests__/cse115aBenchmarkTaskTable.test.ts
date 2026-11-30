@@ -19,7 +19,7 @@ import {
 } from "@/lib/cse115a/benchmark/taskTable";
 import { buildOverviewScoreStrip } from "@/lib/buildOverviewCards";
 import { CONSENT_VERSION } from "@/lib/cse115a/consent";
-import { tileCounts } from "@/lib/cse115a/benchmark/loadCourseBenchmark";
+import { staffRule, tileCounts } from "@/lib/cse115a/benchmark/loadCourseBenchmark";
 import { coverageDetail, REPORT_SCORE_IDS, reportScores, TASK_TABLE_CONSENT_COLUMNS, TASK_TABLE_TABLES } from "@/lib/cse115a/benchmark/loadTaskTable";
 import type { RepoReport } from "@/lib/reportTypes";
 import { ATTEMPT_FLAG_PREFIX as WRITEBACK_ATTEMPT_PREFIX, REASON_FLAG_PREFIX as WRITEBACK_REASON_PREFIX } from "@/lib/cse115a/benchmark/validation/writeback";
@@ -30,6 +30,7 @@ import { CauseSectionView, COLUMNS, GradeSection, Header, OpenedRow, ScoresSecti
 import { HelpTip, HelpTipView, nextTipOpen, tipPosition, type TipEvent } from "@/components/cse115a/instructor/HelpTip";
 import { GET as listGet } from "@/app/api/cse115a/instructor/courses/[slug]/benchmark/tasks/route";
 import { GET as detailGet } from "@/app/api/cse115a/instructor/courses/[slug]/benchmark/tasks/[id]/route";
+import { GET as tilesGet } from "@/app/api/cse115a/instructor/courses/[slug]/benchmark/route";
 
 vi.mock("server-only", () => ({}));
 
@@ -317,13 +318,14 @@ describe("1. summary of validation results", () => {
     expect(markup).toContain("Total: 2 tasks (students only)");
   });
 
-  it("the tiles count current attempts like the box (#468): no note to explain a difference, and Validated and consented in place of Flagged", () => {
+  it("the tiles count students' current attempts like the box (#468, #470): one short line says so, and Validated and consented in place of Flagged", () => {
     const panel = readFileSync(path.resolve(__dirname, "../components/cse115a/instructor/BenchmarkPanel.tsx"), "utf8");
     expect(panel).toContain("[\"Captured tasks\", counts.sources], [\"Unique instances\", counts.instances], [\"Consented\", counts.consented]");
     expect(panel).toContain("[\"Validated and consented\", counts.validatedConsented]");
     expect(panel).not.toContain("Flagged");
-    expect(panel).not.toContain("tilesNote");
-    expect("tilesNote" in TASK_TABLE_TEXT).toBe(false);
+    // #470: the line says what is counted, not why two numbers differ (they no longer do).
+    expect(TASK_TABLE_TEXT.tilesNote).toBe("Counts students' current attempts only.");
+    expect(panel).toContain("</dl>\n      <p className=\"-mt-3 text-xs text-muted-foreground\">{TASK_TABLE_TEXT.tilesNote}</p>");
   });
 });
 
@@ -1628,16 +1630,52 @@ describe("9. coverage that could not be measured, and the tiles (#468)", () => {
     expect(renderToStaticMarkup(createElement(TaskDetailView, { detail: open }))).toContain(TASK_TABLE_TEXT.untestedFromImports);
   });
 
-  it("the tiles: current attempts only, Captured tasks and Unique instances kept, Validated and consented as the box's foot line", () => {
+  it("the tiles: students' current attempts only, Captured tasks and Unique instances kept, Validated and consented as the box's foot line", () => {
     const source = (id: string, submission: string, user: string, status: "candidate" | "validated" | "rejected", instance = id) =>
       ({ instance_id: instance, user_id: user, assignment_submission_id: submission, task_slot: 1, validation_status: status, flags: ["x"], created_at: "" });
     const sources = [
       source("a", "cur-1", "u-yes", "validated"), source("b", "cur-1", "u-no", "validated"), source("c", "cur-2", "u-yes", "rejected"),
       source("d", "cur-2", "u-yes", "candidate", "a"), source("old", "old-1", "u-yes", "validated"),
+      // A staff member's validated, consented task: not counted (#470).
+      source("ta", "cur-3", "u-ta", "validated"),
     ];
-    expect(tileCounts(sources, new Set(["u-yes"]), new Set(["cur-1", "cur-2"]))).toEqual({ sources: 4, instances: 3, consented: 3, candidate: 1, validated: 2, rejected: 1, validatedConsented: 1 });
+    expect(tileCounts(sources, new Set(["u-yes", "u-ta"]), new Set(["cur-1", "cur-2", "cur-3"]), new Set(["u-ta"]))).toEqual({ sources: 4, instances: 3, consented: 3, candidate: 1, validated: 2, rejected: 1, validatedConsented: 1 });
+    expect(tileCounts(sources, new Set(["u-yes", "u-ta"]), new Set(["cur-1", "cur-2", "cur-3"]), new Set()).validatedConsented).toBe(2);
     const rows = [row({ validationStatus: "validated", consent: "yes" }), row({ validationStatus: "validated", consent: "no" }), row({ validationStatus: "rejected", consent: "yes" })];
     expect(consentCounts(rows).consented).toBe(1);
+  });
+
+  it("the staff rule is one function: a role's email in any case, never an empty email (#470)", () => {
+    const isStaff = staffRule([{ email: "TA-One@ucsc.edu" }, { email: null }]);
+    expect(isStaff("ta-one@UCSC.edu")).toBe(true);
+    expect(isStaff("ann.example@ucsc.edu")).toBe(false);
+    expect(isStaff("")).toBe(false);
+    const loader = readFileSync(path.resolve(__dirname, "../lib/cse115a/benchmark/loadTaskTable.ts"), "utf8");
+    expect(loader).toContain("staff: isStaff(email),");
+  });
+
+  it("the tiles and the box, built from the same course: staff are not counted, and Validated and consented equals the box's foot line (#470)", async () => {
+    // A staff task and a student task, both validated and both consented.
+    state.tables.cse_research_consent!.push({ course_id: "course-1", user_id: "u-ta", consented: true, consent_version: CONSENT_VERSION });
+    state.tables.cse_benchmark_task_sources!.find((item) => item.id === "src-5")!.validation_status = "validated";
+    const response = await tilesGet(new Request("http://localhost/api/cse115a/instructor/courses/CSE115A-EX/benchmark"), { params: Promise.resolve({ slug: "CSE115A-EX" }) });
+    expect(response.status).toBe(200);
+    const tiles = (await response.json() as { counts: ReturnType<typeof tileCounts> }).counts;
+    const rows = await listRows();
+    expect(rows.find((item) => item.id === "src-5")).toMatchObject({ staff: true, validationStatus: "validated", consent: "yes" });
+    const students = rows.filter((item) => matchesPeople(item, "students"));
+    const everyone = rows.filter((item) => matchesPeople(item, "everyone"));
+    // Staff are not counted.
+    expect(tiles.sources).toBe(students.length);
+    expect(tiles.validated).toBe(students.filter((item) => item.validationStatus === "validated").length);
+    expect(tiles.consented).toBe(students.filter((item) => item.consent === "yes").length);
+    expect(consentCounts(everyone).consented).toBe(tiles.validatedConsented + 1);
+    // "Validated and consented" is the box's foot line with People on "Students only", its default.
+    expect(DEFAULT_FILTERS.people).toBe("students");
+    expect(tiles.validatedConsented).toBe(consentCounts(students).consented);
+    const box = renderToStaticMarkup(createElement(SummaryBoxView, { rows: students, people: "students", selected: "all", open: null, onToggle: () => {}, idBase: "b", onPick: () => {} }));
+    expect(box).toContain(`<p>${TASK_TABLE_TEXT.validatedConsented(tiles.validatedConsented)}</p>`);
+    expect(tiles.validatedConsented).toBe(1);
   });
 });
 

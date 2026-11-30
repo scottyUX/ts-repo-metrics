@@ -3,6 +3,7 @@ import { buildOverviewScoreStrip } from "@/lib/buildOverviewCards";
 import { CONSENT_VERSION, countsAsConsent } from "@/lib/cse115a/consent";
 import { effectiveTotal } from "@/lib/cse115a/gradeReview";
 import { teamLink } from "@/lib/cse115a/reviewText";
+import { staffRule } from "./loadCourseBenchmark";
 import { RUBRIC } from "@/lib/cse115a/rubric";
 import { isTaskSlot, TASK_SLOTS } from "@/lib/cse115a/taskSlots";
 import { MAX_EXTRA_CODE_PRS } from "@/lib/cse115a/submissionSnapshot";
@@ -257,7 +258,7 @@ export async function loadTaskTable(db: TaskTableDb, courseId: string): Promise<
   const taskBy = new Map(tasks.map((row) => [String(row.instance_id), row]));
   const gradeBy = new Map(grades.map((row) => [`${row.assignment_submission_id}:${row.task_slot}`, row]));
   const emailBy = new Map(members.map((row) => [String(row.user_id), String(row.ucsc_email ?? "")]));
-  const staffEmails = new Set(roles.map((row) => String(row.email ?? "").toLowerCase()));
+  const isStaff = staffRule(roles);
   const consentBy = new Map(consent.map((row) => [String(row.user_id), consentValue(row)]));
   const snapshotBy = new Map(submissions.map((row) => [String(row.id), snapshotTasksBySlot(row)]));
 
@@ -276,7 +277,7 @@ export async function loadTaskTable(db: TaskTableDb, courseId: string): Promise<
       slot,
       team: snapshot?.team ?? null,
       email,
-      staff: email !== "" && staffEmails.has(email.toLowerCase()),
+      staff: isStaff(email),
       consent: consentBy.get(String(source.user_id)) ?? "not_yet",
       taskId: snapshot?.taskId ?? null,
       title: snapshot?.title ?? null,
