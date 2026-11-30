@@ -443,13 +443,17 @@ SUPABASE_URL=... SUPABASE_SERVICE_ROLE_KEY=... \
   task stored, queued, running or failed; "Save missing repo copies" and
   per-task "Retry" queue copy jobs when `CSE115A_REPO_COPIES=on`), and the
   task table (#444, #445; below). Since #468 the tiles count current attempts
-  only, as the summary box and the table do, for everyone (the box follows the
-  People filter): Captured tasks (source rows), Unique instances (distinct
-  instance ids among them), Consented, Candidate, Validated, Rejected, and
-  Validated and consented (the box's foot line's number, in place of the old
-  Flagged tile). The line that explained the difference is gone.
+  only, as the summary box and the table do; since #470 students' current
+  attempts only, leaving out staff by the table's own rule (`staffRule` in
+  `lib/cse115a/benchmark/loadCourseBenchmark.ts`: the member's email is in
+  `cse_course_roles`), as the box shows by default. The tiles are Captured tasks
+  (source rows), Unique instances (distinct instance ids among them), Consented,
+  Candidate, Validated, Rejected, and Validated and consented (in place of the
+  old Flagged tile), which always equals the box's foot line with People on
+  "Students only". One short line under them reads "Counts students' current
+  attempts only."
 
-### The Benchmark page's task table (#444, #445, #449, #452, #454, #468)
+### The Benchmark page's task table (#444, #445, #449, #452, #454, #468, #470)
 
 A "Validation results" box and a table of every current task (one row per
 benchmark source whose submission has `superseded_at is null`, every
@@ -493,17 +497,23 @@ total, under a single rule, says which: "Total: 131 tasks (students only)". Its
 foot keeps "Validated and consented: N" and "Validated, not consented: N",
 counting Yes only. (#452's "Who can fix it" column is gone.)
 
-Columns (#452 order): Sprint (the assignment number; only this table says
-"Sprint", the Submissions page keeps "Assignment"), Team (one line), Who (with a
-"Staff" tag for an email in `cse_course_roles`), Consent, Task, Task file (#468,
-below), Status, Cause
-(#468, below), Run time (#468: `validation_detail.seconds` as "2 min 5 s", sorts as
-a number, "Not recorded" last when absent), Coverage
+Columns (#452 order, #470 moves Run time): Sprint (the assignment number; only
+this table says "Sprint", the Submissions page keeps "Assignment"; since #470 the
+heading reads "Spr", with "Sprint" as its title and for a screen reader), Team
+(one line; since #470 at most 14 characters of the name, then "…", with the full
+`owner/repo` as the link's title; sorting and the filter use the full name), Who
+(with a "Staff" tag for an email in `cse_course_roles`), Consent, Task, Task file
+(#468, below), Status (with the reason staff recorded as a second line, #470,
+below), Coverage
 (`validation_detail.fix_coverage`; its help says the numbers are
 experimental; "Coverage (experimental)" until #454), Final grade (display only;
 hovering or focusing it shows the six rubric boxes' points), Score, Gold check
-(`harbor_env.gold`), Include, Repo ("Report" with the stored report's own date,
-or "No report") and Staff changes (#431, #437). Filters: sprint, team, status,
+(`harbor_env.gold`), Run time (#468: `validation_detail.seconds` as "2 min 5 s",
+sorts as a number, "Not recorded" last when absent; after Gold check since #470),
+Include, Repo ("Report" with the stored report's own date, or "No report") and
+Staff changes (#431, #437). The table is at least 1640 pixels wide (1800 until
+#470): the narrowest width at which no cell wraps onto more lines than it did at
+1800, measured in Chrome. Filters: sprint, team, status, why (#470, below),
 consent (Any / Yes / No / Not yet), changed by staff, people (default Students
 only) and a search over email, team and task. Every column but Score and
 Include sorts like the Submissions table. A line under the "Tasks" heading says
@@ -587,12 +597,18 @@ checkbox item counts) is one, and a table body row (after a header row and its
 not count. A section with text but no item reads "criteria in prose" or "specs
 in prose"; a task with no stored sections reads "Not recorded".
 
-**Cause** (#468). A task that is not validated can carry a cause staff found,
+**Why** (#468, #470). A task that is not validated can carry a reason staff found
+(called a cause in the code: `CAUSES`, `staff_cause`, the `/cause` route; since #470
+the page says "Why" and never "cause", and so do the route's messages, such as
+"Could not save the reason."),
 one of six (`CAUSES` in `lib/cse115a/benchmark/taskTable.ts`, next to
-`RESULTS`, each with its label and what it would take): tested by hand, pushed
+`RESULTS`, each with its label, a short form for the Status cell, and what it
+would take): tested by hand, pushed
 with no pull request, code from an earlier sprint, tests need files in none of
-the task's PRs, waiting on the student, other. It is set in the opened row (a
-select with "Not set" and the six causes, a one-line note of at most 200
+the task's PRs, waiting on the student, other. It is set in the opened row under
+the heading "Why", with the line "Why this task cannot be used. For the benchmark
+only; it does not change a grade or a download." (a select labelled by that
+heading, with "Not set" and the six reasons, a one-line note of at most 200
 characters, Save; under it what it would take, the note, and "Set by {who} on
 {date}.") through `POST .../benchmark/tasks/<source id>/cause` with
 `{ cause: <key> | null, note }` (`lib/cse115a/benchmark/staffCause.ts`). Only a
@@ -602,16 +618,20 @@ note is a 400. "Not set" clears all four columns. It writes
 and `staff_cause_at` (migration `20261129000000_cse115a_benchmark_staff_cause.sql`)
 and nothing else: not the status, a flag, the benchmark row, `updated_at` or a
 grade, and neither download reads them. A validated row shows no control and
-no cause, even when one is still stored from before it was validated. The cause
-belongs to that attempt's source row, so a new attempt starts with none. The
-table has a Cause column after Status (the label or empty; sorts in the list's
-order, none last) and a Cause filter (Any, Not set, each cause; "Not set" is a
-row that is not validated and has no cause, the rows still to look at). In the
+no cause, even when one is still stored from before it was validated. The reason
+belongs to that attempt's source row, so a new attempt starts with none. Since
+#470 there is no Cause column: a row that is not validated and has a reason shows
+its short form as a second line in the Status cell ("No tests in the PR", then
+"Tested by hand"), in the cell's small muted style, and the Status help ends with
+"A second line under a status is the reason staff recorded for it." Sorting by
+Status keeps its order; within one status, rows with a reason come first, in the
+reasons' order. The Why filter has Any, Not set and each reason; "Not set" is a
+row that is not validated and has no reason, the rows still to look at. In the
 box, a line with at least one cause shows the split under its count: "5 tested
 by hand, 2 with no pull request, 1 not set". The list sends the key only; the
 note, who and when are in the opened row only. Before the migration is applied
 (`causeColumnsReady`, one select of the four columns, finds an error naming
-them), the page loads as before: no Cause column, filter, split or control.
+them), the page loads as before: no reason line, filter, split or control.
 
 ### Re-capturing old diffs (#418)
 

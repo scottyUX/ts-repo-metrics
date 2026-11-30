@@ -47,16 +47,36 @@ export async function loadCurrentSubmissionIds(db: SupabaseClient, courseId: str
   return new Set(rows.map((row) => String(row.id)));
 }
 
+/**
+ * Whether a course member is staff, by the task table's rule (#445): their UCSC email is in `cse_course_roles`, any
+ * case. A member with no email is not staff. The table's `staff` and the tiles (#470) both use this.
+ */
+export function staffRule(roles: ReadonlyArray<{ email?: unknown }>): (email: string) => boolean {
+  const staffEmails = new Set(roles.map((row) => String(row.email ?? "").toLowerCase()));
+  return (email) => email !== "" && staffEmails.has(email.toLowerCase());
+}
+
+/** The user ids of a course's staff members, by `staffRule`. */
+export async function loadStaffUserIds(db: SupabaseClient, courseId: string): Promise<Set<string>> {
+  const [members, roles] = await Promise.all([
+    allRows<{ user_id: string; ucsc_email: string | null }>((from, to) => db.from("cse_course_memberships").select("user_id,ucsc_email").eq("course_id", courseId).order("user_id").range(from, to)),
+    allRows<{ email: string | null }>((from, to) => db.from("cse_course_roles").select("email").eq("course_id", courseId).order("email").range(from, to)),
+  ]);
+  const isStaff = staffRule(roles);
+  return new Set(members.filter((row) => isStaff(String(row.ucsc_email ?? ""))).map((row) => String(row.user_id)));
+}
+
 /** The Benchmark page's tiles. */
 export type TileCounts = { sources: number; instances: number; consented: number; candidate: number; validated: number; rejected: number; validatedConsented: number };
 
 /**
- * The tiles (#468): current attempts only, as the "Validation results" box and the task table count them, but for
- * everyone (the box follows the People filter). "Captured tasks" and "Unique instances" keep their meaning (sources,
- * and distinct instance ids among them); "Validated and consented" is the box's foot line's number for everyone.
+ * The tiles (#468): current attempts only, as the "Validation results" box and the task table count them. Since #470
+ * students' only (`staff`: the staff's user ids, by `staffRule`), as the box shows by default, so "Validated and
+ * consented" is the box's foot line's number when People is "Students only". "Captured tasks" and "Unique instances"
+ * keep their meaning (sources, and distinct instance ids among them).
  */
-export function tileCounts(sources: readonly SourceRow[], consented: ReadonlySet<string>, current: ReadonlySet<string>): TileCounts {
-  const listed = sources.filter((row) => current.has(String(row.assignment_submission_id)));
+export function tileCounts(sources: readonly SourceRow[], consented: ReadonlySet<string>, current: ReadonlySet<string>, staff: ReadonlySet<string>): TileCounts {
+  const listed = sources.filter((row) => current.has(String(row.assignment_submission_id)) && !staff.has(String(row.user_id)));
   const counts: TileCounts = { sources: listed.length, instances: new Set(listed.map((row) => row.instance_id)).size, consented: 0, candidate: 0, validated: 0, rejected: 0, validatedConsented: 0 };
   for (const row of listed) {
     counts[row.validation_status] += 1;

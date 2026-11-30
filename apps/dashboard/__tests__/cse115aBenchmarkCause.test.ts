@@ -147,7 +147,9 @@ describe("the cause route (#468)", () => {
     expect(long.status).toBe(400);
     expect(await long.json()).toEqual({ error: "The note can be at most 200 characters." });
     expect((await post("src-c", { cause: "other", note: "x".repeat(200) })).status).toBe(200);
-    expect((await post("src-c", "not json")).status).toBe(400);
+    const notJson = await post("src-c", "not json");
+    expect(notJson.status).toBe(400);
+    expect(await notJson.json()).toEqual({ error: "Send the reason as JSON." });
     expect(state.updates).toHaveLength(1);
   });
 
@@ -156,6 +158,29 @@ describe("the cause route (#468)", () => {
     const response = await post("src-c", { cause: "other" });
     expect(response.status).toBe(503);
     expect(await response.json()).toEqual({ error: CAUSE_ERRORS.notReady });
+    expect(state.updates).toEqual([]);
+  });
+});
+
+describe("the route's messages say \"reason\", never \"cause\" (#470)", () => {
+  it("no message the route sends back contains \"cause\" in any letter case", async () => {
+    for (const message of Object.values(CAUSE_ERRORS)) expect(message).not.toMatch(/cause/i);
+    expect(CAUSE_ERRORS).toMatchObject({
+      notReady: "The reason columns are not in the database yet. Apply the migration first.",
+      validated: "A validated task takes no reason.",
+      unknownKey: "That is not one of the reasons.",
+      failed: "Could not save the reason.",
+    });
+    // Each refusal as the route sends it: not JSON, an unknown key, a long note, another course, a validated task, no columns.
+    const bodies: unknown[] = [];
+    for (const [id, body] of [["src-c", "not json"], ["src-c", { cause: "made_up" }], ["src-c", { cause: "other", note: 5 }], ["src-c", { cause: "other", note: "x".repeat(201) }], ["nope", { cause: "other" }], ["src-v", { cause: "other" }]] as const) {
+      const response = await post(id, body);
+      expect(response.status).toBeGreaterThanOrEqual(400);
+      bodies.push(await response.json());
+    }
+    state.missing = new Set(["staff_cause", "staff_cause_note", "staff_cause_by", "staff_cause_at"]);
+    bodies.push(await (await post("src-c", { cause: "other" })).json());
+    for (const body of bodies) expect(JSON.stringify(body)).not.toMatch(/cause/i);
     expect(state.updates).toEqual([]);
   });
 });
