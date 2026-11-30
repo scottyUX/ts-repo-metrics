@@ -751,10 +751,17 @@ describe("4. Consent column and counts (#449, three values since #452)", () => {
     expect(sortTaskRows(rows, { key: "consent", direction: "desc" }).map((item) => item.id)).toEqual(["w1", "n1", "y1", "y2"]);
   });
 
-  it("the headings and their order (#452); Consent follows Who and sorts", () => {
+  it("the headings and their order (#452, #470); Consent follows Who and sorts", () => {
     expect(COLUMNS.map((column) => column.label)).toEqual([
-      "Sprint", "Team", "Who", "Consent", "Task", "Task file", "Status", "Run time", "Coverage", "Final grade", "Score", "Gold check", "Include", "Repo", "Staff changes",
+      "Sprint", "Team", "Who", "Consent", "Task", "Task file", "Status", "Coverage", "Final grade", "Score", "Gold check", "Run time", "Include", "Repo", "Staff changes",
     ]);
+    // The rendered header is in the same order, and a row's cells line up under it.
+    const header = renderToStaticMarkup(createElement("table", null, createElement(Header, { sort: null, onSort: () => {} })));
+    const headings = header.split(/<th[ >]/).slice(1).map((cell) => cell.replace(/<span id="help-[\s\S]*$/, "").replace(/<[^>]+>/g, "").replace(/^[^>]*>/, "").replace(/[▲▼↕]|\?$/g, "").trim());
+    expect(headings).toEqual(COLUMNS.map((column) => column.label));
+    const cells = renderToStaticMarkup(createElement("table", null, createElement("tbody", null, createElement("tr", null, createElement(TaskCells, { row: row({ seconds: 125, gold: "passed" }) }))))).split("<td").slice(1);
+    expect(cells[COLUMNS.findIndex((column) => column.id === "gold")]).toContain(">Passed</td>");
+    expect(cells[COLUMNS.findIndex((column) => column.id === "runTime")]).toContain(">2 min 5 s</td>");
     expect(COLUMNS.find((column) => column.id === "consent")!.sort).toBe("consent");
   });
 
@@ -914,11 +921,12 @@ describe("4. help on the headings (#449)", () => {
 });
 
 describe("4. the two empty benchmark columns (#449; Score and Include since #452)", () => {
-  it("Score sits after Final grade, Include after Gold check; both read Not set in every row, do not sort or filter", async () => {
+  it("Score sits after Final grade, Include after Run time; both read Not set in every row, do not sort or filter", async () => {
     const ids = COLUMNS.map((column) => column.id);
     expect(ids.indexOf("score")).toBe(ids.indexOf("grade") + 1);
     expect(ids.indexOf("gold")).toBe(ids.indexOf("grade") + 2);
-    expect(ids.indexOf("include")).toBe(ids.indexOf("grade") + 3);
+    // #470: Run time sits between Gold check and Include.
+    expect(ids.indexOf("include")).toBe(ids.indexOf("grade") + 4);
     for (const id of ["score", "include"]) expect(COLUMNS.find((column) => column.id === id)!.sort).toBeUndefined();
     expect(TASK_SORT_KEYS).not.toContain("score");
     expect(TASK_SORT_KEYS).not.toContain("include");
@@ -1554,9 +1562,9 @@ describe("8. run time, flaky and removed tests (#468)", () => {
     expect(statusCell(row({ flaky: 2 })).detail).toBeNull();
   });
 
-  it("the Run time column follows Status, with help; there is no Flaky column", () => {
+  it("the Run time column follows Gold check (#470), with help; there is no Flaky column", () => {
     const ids = COLUMNS.map((column) => column.id);
-    expect(ids.indexOf("runTime")).toBe(ids.indexOf("status") + 1);
+    expect(ids.indexOf("runTime")).toBe(ids.indexOf("gold") + 1);
     expect(ids).not.toContain("flaky");
     expect(COLUMNS.find((column) => column.id === "runTime")).toMatchObject({ sort: "runTime", label: "Run time", help: TASK_TABLE_TEXT.runTimeHelp });
     const cell = renderToStaticMarkup(createElement("table", null, createElement("tbody", null, createElement("tr", null, createElement(TaskCells, { row: row({ seconds: 125 }) })))));

@@ -33,7 +33,7 @@ export function StatusHelp() {
 /** A column: `sort` is its sort key; a column without one does not sort. `help` is its "?" panel. */
 export type Column = { id: string; label: string; sort?: TaskSortKey; help?: ReactNode };
 
-/** The columns in order (#452); TaskCells follows the same order. */
+/** The columns in order (#452, #470); TaskCells follows the same order. */
 export const COLUMNS: Column[] = [
   { id: "assignment", sort: "assignment", label: T.columns.assignment },
   { id: "team", sort: "team", label: T.columns.team },
@@ -42,13 +42,13 @@ export const COLUMNS: Column[] = [
   { id: "task", sort: "task", label: T.columns.task },
   { id: "taskFile", sort: "taskFile", label: T.columns.taskFile, help: T.taskFileHelp },
   { id: "status", sort: "status", label: T.columns.status, help: <StatusHelp /> },
-  // #468: Flaky is folded into the Status cell's line, since the table is wider than the page at 1280 pixels.
-  { id: "runTime", sort: "runTime", label: T.columns.runTime, help: T.runTimeHelp },
   { id: "coverage", sort: "coverage", label: T.columns.coverage, help: T.coverageHelp },
   { id: "grade", sort: "grade", label: T.columns.grade },
   // Placeholders (#449): no data, no route field and no migration yet; every cell reads "Not set". They do not sort or filter.
   { id: "score", label: T.columns.score, help: T.scoreHelp },
   { id: "gold", sort: "gold", label: T.columns.gold, help: T.goldHelp },
+  // #470: after Gold check. #468: Flaky is folded into the Status cell's line, since the table is wider than the page.
+  { id: "runTime", sort: "runTime", label: T.columns.runTime, help: T.runTimeHelp },
   { id: "include", label: T.columns.include, help: T.includeHelp },
   { id: "repo", sort: "repo", label: T.columns.repo, help: T.repoHelp },
   { id: "staffChanges", sort: "staffChanges", label: T.columns.staffChanges },
@@ -254,7 +254,6 @@ export function TaskCells({ row }: { row: TaskTableRow }) {
         {status.detail ? <span className="block text-xs text-muted-foreground">{status.detail}</span> : null}
         {status.reason ? <span className="block text-xs text-muted-foreground">{status.reason}</span> : null}
       </td>
-      <td className={`whitespace-nowrap px-3 py-3 tabular-nums${row.seconds === null ? " text-muted-foreground" : ""}`}>{runTimeText(row.seconds)}</td>
       <td className="px-3 py-3">
         <span className="tabular-nums">{coverage.main}</span>
         {coverage.detail ? <span className="block text-xs text-muted-foreground">{coverage.detail}</span> : null}
@@ -268,6 +267,7 @@ export function TaskCells({ row }: { row: TaskTableRow }) {
       </td>
       <td className="px-3 py-3 text-muted-foreground">{T.notSet}</td>
       <td className="px-3 py-3">{goldCell(row.gold)}</td>
+      <td className={`whitespace-nowrap px-3 py-3 tabular-nums${row.seconds === null ? " text-muted-foreground" : ""}`}>{runTimeText(row.seconds)}</td>
       <td className="px-3 py-3 text-muted-foreground">{T.notSet}</td>
       <td className="px-3 py-3"><span className={row.hasReport ? "" : "text-muted-foreground"}>{repo.text}</span>{repo.date ? <span className="block text-xs text-muted-foreground">{repo.date}</span> : null}</td>
       <td className="px-3 py-3">{staffChangeLines(row).map((line) => <span key={line} className="block text-xs font-medium">{line}</span>)}</td>
