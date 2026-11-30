@@ -11,7 +11,7 @@ import { createElement, isValidElement, type ReactElement, type ReactNode } from
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
-  sectionItems, taskFileCounts, taskFileText, wordCount, untestedNote, runTimeText, CAUSE_NOTE_MAX, causeLines, causeShort, CAUSES, causeSplit, isCauseKey, matchesCause, showsCauseControl,
+  sectionItems, taskFileCounts, taskFileText, wordCount, untestedNote, runTimeText, CAUSE_NOTE_MAX, causeLines, causeShort, CAUSES, shortTeamName, TEAM_NAME_MAX, teamOptions, causeSplit, isCauseKey, matchesCause, showsCauseControl,
   ATTEMPT_FLAG_PREFIX, changedByStaffLines, consentCell, countSplit, coverageFileLine, coverageNotes, matchesPeople, taskListLine, taskListRows, type CoverageDetail, type StatusKey, consentCounts, coverageCell, DEFAULT_FILTERS, FLAG_TEXT, flagText, goldCell, gradeBoxes, gradeBoxLines, gradeCell,
   matchesFilters, nextTaskSort, REASON_FLAG_PREFIX, REASON_RESULT, repoCell, reportDateText, RESULTS, sortTaskRows, staffChangeLines, statusCell, statusHelpLines,
   statusKey, summarize, TASK_SORT_KEYS, TASK_TABLE_TEXT, taskCell, visibleRows, withStatus,
@@ -759,7 +759,7 @@ describe("4. Consent column and counts (#449, three values since #452)", () => {
     ]);
     // The rendered header is in the same order, and a row's cells line up under it.
     const header = renderToStaticMarkup(createElement("table", null, createElement(Header, { sort: null, onSort: () => {} })));
-    const headings = header.split(/<th[ >]/).slice(1).map((cell) => cell.replace(/<span id="help-[\s\S]*$/, "").replace(/<[^>]+>/g, "").replace(/^[^>]*>/, "").replace(/[▲▼↕]|\?$/g, "").trim());
+    const headings = header.split(/<th[ >]/).slice(1).map((cell) => cell.replace(/<span aria-hidden="true">[^<]*<\/span>/g, "").replace(/<span id="help-[\s\S]*$/, "").replace(/<[^>]+>/g, "").replace(/^[^>]*>/, "").replace(/[▲▼↕]|\?$/g, "").trim());
     expect(headings).toEqual(COLUMNS.map((column) => column.label));
     const cells = renderToStaticMarkup(createElement("table", null, createElement("tbody", null, createElement("tr", null, createElement(TaskCells, { row: row({ seconds: 125, gold: "passed" }) }))))).split("<td").slice(1);
     expect(cells[COLUMNS.findIndex((column) => column.id === "gold")]).toContain(">Passed</td>");
@@ -829,9 +829,9 @@ describe("4. help on the headings (#449)", () => {
       expect(markup).toMatch(new RegExp(`<span id="help-${id}" role="tooltip" hidden=""`));
     }
     expect(markup.match(/role="tooltip"/g)).toHaveLength(COLUMNS.filter((column) => column.help).length);
-    // #452: the Repo heading has no tagline and no title attribute; its text is in the help.
+    // #452: the Repo heading has no tagline and no title attribute; its text is in the help. The only title is Sprint's (#470).
     expect(markup).not.toContain("Repo Metrics report stored at submit time");
-    expect(markup).not.toContain("title=");
+    expect(markup.match(/title="[^"]*"/g)).toEqual(["title=\"Sprint\""]);
     // Not a title attribute alone: the help is in the page, named by aria-describedby.
     expect(markup).not.toMatch(/title="[^"]*proving tests ran/);
   });
@@ -1676,6 +1676,53 @@ describe("9. coverage that could not be measured, and the tiles (#468)", () => {
     const box = renderToStaticMarkup(createElement(SummaryBoxView, { rows: students, people: "students", selected: "all", open: null, onToggle: () => {}, idBase: "b", onPick: () => {} }));
     expect(box).toContain(`<p>${TASK_TABLE_TEXT.validatedConsented(tiles.validatedConsented)}</p>`);
     expect(tiles.validatedConsented).toBe(1);
+  });
+});
+
+// ---- 9b. A narrower table (#470) ----
+
+describe("9b. narrower Team and Sprint columns (#470)", () => {
+  const teamCell = (team: string) => renderToStaticMarkup(createElement("table", null, createElement("tbody", null, createElement("tr", null, createElement(TaskCells, { row: row({ team }) })))));
+
+  it("Team shows at most 14 characters, then …; the title holds the full name", () => {
+    expect(TEAM_NAME_MAX).toBe(14);
+    const fourteen = "abcdefghijklmn";
+    expect(shortTeamName(fourteen)).toBe(fourteen);
+    expect(shortTeamName("abcdefghijklmno")).toBe("abcdefghijklmn…");
+    expect(shortTeamName("abcdefghijklmnopqrstuvwxyz1234")).toBe("abcdefghijklmn…");
+    expect(teamCell(`kettle-co/${fourteen}`)).toContain(`title="kettle-co/${fourteen}" class="text-primary underline">${fourteen}</a>`);
+    expect(teamCell("kettle-co/abcdefghijklmno")).toContain("title=\"kettle-co/abcdefghijklmno\" class=\"text-primary underline\">abcdefghijklmn…</a>");
+    const thirty = teamCell("kettle-co/abcdefghijklmnopqrstuvwxyz1234");
+    expect(thirty).toContain("title=\"kettle-co/abcdefghijklmnopqrstuvwxyz1234\" class=\"text-primary underline\">abcdefghijklmn…</a>");
+    expect(thirty).toMatch(/<td class="whitespace-nowrap px-3 py-3"><a href="https:\/\/github.com\/kettle-co\/abcdefghijklmnopqrstuvwxyz1234"/);
+  });
+
+  it("sorting and the Team filter use the full name", () => {
+    // Two names that are the same in their first 14 characters.
+    const rows = [row({ id: "z", team: "kettle-co/abcdefghijklmn-zeta" }), row({ id: "a", team: "kettle-co/abcdefghijklmn-alpha" })];
+    expect(sortTaskRows(rows, { key: "team", direction: "asc" }).map((item) => item.id)).toEqual(["a", "z"]);
+    expect(visibleRows(rows, { ...DEFAULT_FILTERS, team: "kettle-co/abcdefghijklmn-zeta" }, null).map((item) => item.id)).toEqual(["z"]);
+    expect(teamOptions(rows)).toEqual(["kettle-co/abcdefghijklmn-alpha", "kettle-co/abcdefghijklmn-zeta"]);
+    const filters = renderToStaticMarkup(createElement(TaskFilters, { rows, filters: DEFAULT_FILTERS, onChange: () => {}, causeReady: true }));
+    expect(filters).toContain(">abcdefghijklmn-alpha</option>");
+    expect(filters).toContain(">abcdefghijklmn-zeta</option>");
+  });
+
+  it("the Sprint heading reads Spr, titled Sprint, and says Sprint to a screen reader; the cell and the filter are unchanged", () => {
+    const header = renderToStaticMarkup(createElement("table", null, createElement(Header, { sort: null, onSort: () => {} })));
+    expect(header).toContain("<button type=\"button\" title=\"Sprint\" class=\"inline-flex items-center gap-1 whitespace-nowrap uppercase tracking-wide hover:text-foreground\"><span aria-hidden=\"true\">Spr</span><span class=\"sr-only\">Sprint</span><span aria-hidden=\"true\">↕</span></button>");
+    expect(COLUMNS[0]).toMatchObject({ id: "assignment", label: "Sprint", short: "Spr" });
+    expect(COLUMNS.filter((column) => column.short).map((column) => column.id)).toEqual(["assignment"]);
+    const cells = renderToStaticMarkup(createElement("table", null, createElement("tbody", null, createElement("tr", null, createElement(TaskCells, { row: row({ assignment: 3 }) })))));
+    expect(cells.startsWith("<table><tbody><tr><td class=\"px-3 py-3 tabular-nums\">3</td>")).toBe(true);
+    expect(TASK_TABLE_TEXT.assignmentLabel).toBe("Sprint");
+    expect(renderToStaticMarkup(createElement(TaskFilters, { rows: [row()], filters: DEFAULT_FILTERS, onChange: () => {} }))).toContain(">Sprint</span>");
+  });
+
+  it("the table is 1640 pixels at least, down from 1800", () => {
+    const component = readFileSync(path.resolve(__dirname, "../components/cse115a/instructor/BenchmarkTaskTable.tsx"), "utf8");
+    expect(component).toContain("<table className=\"w-full min-w-[1640px] text-left text-sm\">");
+    expect(component).not.toContain("min-w-[1800px]");
   });
 });
 

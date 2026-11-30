@@ -4,7 +4,7 @@ import Link from "next/link";
 import { Fragment, useEffect, useId, useMemo, useState, type ReactNode } from "react";
 import { REVIEW_TEXT, teamLink } from "@/lib/cse115a/reviewText";
 import {
-  assignmentOptions, runTimeText, taskFileText, CAUSE_NOTE_MAX, causeLines, CAUSES, causeSplit, changedByStaffLines, consentCell, consentCounts, countSplit, showsCauseControl, coverageCell, coverageFileLine, coverageNotes, DEFAULT_FILTERS, flagText, goldCell,
+  assignmentOptions, runTimeText, taskFileText, CAUSE_NOTE_MAX, causeLines, CAUSES, shortTeamName, causeSplit, changedByStaffLines, consentCell, consentCounts, countSplit, showsCauseControl, coverageCell, coverageFileLine, coverageNotes, DEFAULT_FILTERS, flagText, goldCell,
   gradeBoxLines, gradeCell, longDate, matchesPeople, metricsHref, nextTaskSort, repoCell, repoSourceLine, reportDateText, reviewHref, scoreText, staffChangeLines,
   statusCell, statusHelpLines, summarize, untestedNote, TASK_TABLE_TEXT, taskCell, taskListLine, taskListRows, teamOptions, visibleRows, withStatus,
   type CauseDetail, type CauseFilter, type CauseKey, type Changed, type ConsentFilter, type Filters, type People, type StatusKey, type SummaryLine, type TaskDetail, type TaskGrade, type TaskSort, type TaskSortKey, type TaskTableRow,
@@ -30,12 +30,15 @@ export function StatusHelp() {
   return <ul className="space-y-1">{statusHelpLines().map((line) => <li key={line.label}><span className="font-semibold">{line.label}</span>: {line.meaning}</li>)}</ul>;
 }
 
-/** A column: `sort` is its sort key; a column without one does not sort. `help` is its "?" panel. */
-export type Column = { id: string; label: string; sort?: TaskSortKey; help?: ReactNode };
+/**
+ * A column: `sort` is its sort key; a column without one does not sort. `help` is its "?" panel. `short` is the
+ * heading shown in place of `label` (#470), with `label` as its title and as what a screen reader says.
+ */
+export type Column = { id: string; label: string; short?: string; sort?: TaskSortKey; help?: ReactNode };
 
 /** The columns in order (#452, #470); TaskCells follows the same order. */
 export const COLUMNS: Column[] = [
-  { id: "assignment", sort: "assignment", label: T.columns.assignment },
+  { id: "assignment", sort: "assignment", label: T.columns.assignment, short: T.columns.assignmentShort },
   { id: "team", sort: "team", label: T.columns.team },
   { id: "who", sort: "who", label: T.columns.who },
   { id: "consent", sort: "consent", label: T.columns.consent },
@@ -241,7 +244,7 @@ export function TaskCells({ row }: { row: TaskTableRow }) {
   return (
     <>
       <td className="px-3 py-3 tabular-nums">{row.assignment}</td>
-      <td className="whitespace-nowrap px-3 py-3">{team ? <a href={team.url} target="_blank" rel="noopener noreferrer" title={team.fullName} className="text-primary underline">{team.name}</a> : <span className="text-muted-foreground">—</span>}</td>
+      <td className="whitespace-nowrap px-3 py-3">{team ? <a href={team.url} target="_blank" rel="noopener noreferrer" title={team.fullName} className="text-primary underline">{shortTeamName(team.name)}</a> : <span className="text-muted-foreground">—</span>}</td>
       <td className="px-3 py-3">
         <span className="break-all">{row.email || "—"}</span>
         {row.staff ? <span className="ml-2 rounded-full bg-primary/10 px-2 py-0.5 text-xs font-medium text-primary">{T.staffTag}</span> : null}
@@ -522,15 +525,17 @@ export function Header({ sort, onSort }: { sort: TaskSort; onSort: (key: TaskSor
       <tr>
         {COLUMNS.map((column) => {
           const active = column.sort && sort?.key === column.sort ? sort.direction : null;
+          // A short heading: the short word on screen, the full one as its title and for a screen reader.
+          const name = column.short ? <><span aria-hidden="true">{column.short}</span><span className="sr-only">{column.label}</span></> : column.label;
           return (
             <th key={column.id} scope="col" aria-sort={column.sort ? (active === "asc" ? "ascending" : active === "desc" ? "descending" : "none") : undefined} className="px-3 py-3 align-bottom font-medium">
               <span className="inline-flex items-center gap-1.5">
                 {column.sort ? (
-                  <button type="button" onClick={() => onSort(column.sort!)} className="inline-flex items-center gap-1 whitespace-nowrap uppercase tracking-wide hover:text-foreground">
-                    {column.label}
+                  <button type="button" onClick={() => onSort(column.sort!)} title={column.short ? column.label : undefined} className="inline-flex items-center gap-1 whitespace-nowrap uppercase tracking-wide hover:text-foreground">
+                    {name}
                     <span aria-hidden="true">{active === "asc" ? "▲" : active === "desc" ? "▼" : "↕"}</span>
                   </button>
-                ) : <span className="whitespace-nowrap">{column.label}</span>}
+                ) : <span title={column.short ? column.label : undefined} className="whitespace-nowrap">{name}</span>}
                 {column.help ? <HelpTip id={`help-${column.id}`} kind="button" label={T.helpLabel(column.label)} panel={column.help} /> : null}
               </span>
             </th>
@@ -594,7 +599,8 @@ export function BenchmarkTaskTable({ slug }: { slug: string }) {
       <TaskFilters rows={rows} filters={filters} onChange={setFilters} causeReady={causeReady} />
       <p className="text-sm text-muted-foreground" role="status">{T.showing(visible.length, rows.length)}</p>
       <div className="overflow-x-auto rounded-xl border border-border bg-card">
-        <table className="w-full min-w-[1800px] text-left text-sm">
+        {/* #470: the narrowest width at which no cell wraps onto more lines than at the old 1800 pixels (measured in Chrome). */}
+        <table className="w-full min-w-[1640px] text-left text-sm">
           <Header sort={sort} onSort={(key) => setSort((current) => nextTaskSort(current, key))} />
           <tbody className="divide-y divide-border">
             {rows.length === 0 ? <tr><td colSpan={COLUMNS.length} className="px-3 py-6 text-muted-foreground">{T.noTasks}</td></tr> : null}

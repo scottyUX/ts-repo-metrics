@@ -138,6 +138,8 @@ export const TASK_TABLE_TEXT = {
   // Columns.
   columns: {
     assignment: "Sprint",
+    // The Sprint heading as shown (#470); "Sprint" is its title and what a screen reader says.
+    assignmentShort: "Spr",
     team: "Team",
     who: "Who",
     consent: "Consent",
@@ -660,6 +662,15 @@ export function repoCell(row: Pick<TaskTableRow, "hasReport" | "reportDate">): {
 export function taskCell(row: Pick<TaskTableRow, "slot" | "taskId" | "title">): { slot: string; name: string } {
   const name = [row.taskId, row.title].filter((part) => part && part.trim()).join(" · ");
   return { slot: `Task ${row.slot}`, name };
+}
+
+/** The most characters the Team cell shows of a team's name (#470); a longer one is cut there and ends in "…". */
+export const TEAM_NAME_MAX = 14;
+
+/** A team's name as the Team cell shows it: unchanged up to TEAM_NAME_MAX characters, else cut with "…". Sorting and the filter use the full name. */
+export function shortTeamName(name: string): string {
+  const chars = [...name];
+  return chars.length <= TEAM_NAME_MAX ? name : `${chars.slice(0, TEAM_NAME_MAX).join("")}…`;
 }
 
 /** The repository's name, the part after the owner. */
