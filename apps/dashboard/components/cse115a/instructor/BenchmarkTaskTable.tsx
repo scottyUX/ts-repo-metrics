@@ -6,7 +6,7 @@ import { REVIEW_TEXT, teamLink } from "@/lib/cse115a/reviewText";
 import {
   assignmentOptions, runTimeText, taskFileText, CAUSE_NOTE_MAX, causeLines, CAUSES, shortTeamName, causeSplit, changedByStaffLines, consentCell, consentCounts, countSplit, showsCauseControl, coverageCell, coverageFileLine, coverageNotes, DEFAULT_FILTERS, flagText, goldCell,
   gradeBoxLines, gradeCell, longDate, matchesPeople, metricsHref, nextTaskSort, repoCell, repoSourceLine, reportDateText, reviewHref, scoreText, staffChangeLines,
-  statusCell, statusHelpLines, summarize, untestedNote, TASK_TABLE_TEXT, taskCell, taskListLine, taskListRows, teamOptions, visibleRows, withStatus,
+  statusCell, statusHelpLines, statusHelpNote, summarize, untestedNote, TASK_TABLE_TEXT, taskCell, taskListLine, taskListRows, teamOptions, visibleRows, withStatus,
   type CauseDetail, type CauseFilter, type CauseKey, type Changed, type ConsentFilter, type Filters, type People, type StatusKey, type SummaryLine, type TaskDetail, type TaskGrade, type TaskSort, type TaskSortKey, type TaskTableRow,
 } from "@/lib/cse115a/benchmark/taskTable";
 import { FullScreenBox } from "./FullScreenBox";
@@ -27,7 +27,12 @@ const SELECT = "rounded-lg border border-input bg-background px-3 py-2";
 
 /** The Status heading's help: one line per result, in the box's own words, then what the two prefixes mean (statusHelpLines). */
 export function StatusHelp() {
-  return <ul className="space-y-1">{statusHelpLines().map((line) => <li key={line.label}><span className="font-semibold">{line.label}</span>: {line.meaning}</li>)}</ul>;
+  return (
+    <>
+      <ul className="space-y-1">{statusHelpLines().map((line) => <li key={line.label}><span className="font-semibold">{line.label}</span>: {line.meaning}</li>)}</ul>
+      <p className="mt-2">{statusHelpNote()}</p>
+    </>
+  );
 }
 
 /**

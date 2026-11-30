@@ -20,6 +20,7 @@ import {
 import { buildOverviewScoreStrip } from "@/lib/buildOverviewCards";
 import { CONSENT_VERSION } from "@/lib/cse115a/consent";
 import { staffRule, tileCounts } from "@/lib/cse115a/benchmark/loadCourseBenchmark";
+import { CAUSE_ERRORS } from "@/lib/cse115a/benchmark/staffCause";
 import { coverageDetail, REPORT_SCORE_IDS, reportScores, TASK_TABLE_CONSENT_COLUMNS, TASK_TABLE_TABLES } from "@/lib/cse115a/benchmark/loadTaskTable";
 import type { RepoReport } from "@/lib/reportTypes";
 import { ATTEMPT_FLAG_PREFIX as WRITEBACK_ATTEMPT_PREFIX, REASON_FLAG_PREFIX as WRITEBACK_REASON_PREFIX } from "@/lib/cse115a/benchmark/validation/writeback";
@@ -866,6 +867,8 @@ describe("4. help on the headings (#449)", () => {
     const markup = renderToStaticMarkup(createElement(StatusHelp));
     expect(markup).toContain("<span class=\"font-semibold\">Validated</span>: Its tests fail before the student&#x27;s change and pass after it.");
     expect(markup).toContain("<span class=\"font-semibold\">Our run failed</span>: Our test run failed; this says nothing about the student&#x27;s work.");
+    // #470: one sentence after the lines says what the second line under a status is.
+    expect(markup).toContain("</ul><p class=\"mt-2\">A second line under a status is the reason staff recorded for it.</p>");
     const source = readFileSync(path.resolve(__dirname, "../lib/cse115a/benchmark/taskTable.ts"), "utf8");
     // One source: the sentences appear once in the code.
     expect(source.split("Its tests fail before the student's change and pass after it.").length - 1).toBe(1);
@@ -1456,6 +1459,10 @@ describe("7. a cause set by staff (#468)", () => {
       detail: { id: "src-3", cause: open.cause }, draft: "other", note: "", save: { status: "idle" }, onDraft: () => {}, onNote: () => {}, onSave: () => {}, ...props,
     }));
     markups.push(view({}), view({ save: { status: "saving" } }), view({ save: { status: "saved" } }), view({ save: { status: "failed", message: "down" } }), view({ note: "x".repeat(201) }));
+    // Every message the route can send back, as the opened row shows it after a failed save.
+    const routeMessages = Object.values(CAUSE_ERRORS);
+    expect(routeMessages).toContain("Could not save the reason.");
+    for (const message of routeMessages) markups.push(view({ save: { status: "failed", message } }));
     for (const markup of markups) expect(markup).not.toMatch(/cause/i);
     // The control reads "Why", with its line, and its empty choice is still "Not set".
     const control = view({ draft: "" });

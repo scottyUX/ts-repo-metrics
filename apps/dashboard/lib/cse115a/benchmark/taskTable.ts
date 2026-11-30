@@ -179,6 +179,7 @@ export const TASK_TABLE_TEXT = {
   flakyHelp: "Tests that gave different results when the validator ran them again in the same state. They do not count as proof or as broken.",
   removedHelpLabel: "N removed by the test patch",
   removedHelp: "Tests that passed before and that the test patch removed or renamed. They do not count as broken.",
+  reasonHelp: "A second line under a status is the reason staff recorded for it.",
   runTime: (minutes: number, seconds: number) => minutes > 0 ? `${minutes} min ${seconds} s` : `${seconds} s`,
   notRecorded: "Not recorded",
   notMeasured: "Not measured",
@@ -470,7 +471,7 @@ export function resultText(result: RowResult): string {
 /**
  * The Status heading's help: one line per result, with the box's labels and sentences, then what "Not accepted" and
  * "last run" mean, and since #468 what "N flaky" and "N removed by the test patch" under a Validated status mean. Every
- * reason the validator writes has its row.
+ * reason the validator writes has its row. Since #470 one sentence follows the lines (statusHelpNote).
  */
 export function statusHelpLines(): Array<{ label: string; meaning: string }> {
   return [
@@ -480,6 +481,11 @@ export function statusHelpLines(): Array<{ label: string; meaning: string }> {
     { label: TASK_TABLE_TEXT.flakyHelpLabel, meaning: TASK_TABLE_TEXT.flakyHelp },
     { label: TASK_TABLE_TEXT.removedHelpLabel, meaning: TASK_TABLE_TEXT.removedHelp },
   ];
+}
+
+/** The sentence under the Status help's lines (#470): what the reason line under a status is. */
+export function statusHelpNote(): string {
+  return TASK_TABLE_TEXT.reasonHelp;
 }
 
 /** Where a result sorts and lists: the box's order. */

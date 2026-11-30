@@ -17,14 +17,15 @@ export type CauseDb = {
 /** What the route sends back: a status and a JSON body. */
 export type CauseOutcome = { status: number; body: { cause: CauseDetail | null } | { error: string } };
 
+/** What the route says when it refuses or fails; the opened row shows it after "This could not be saved:", so it says "reason", never "cause" (#470). */
 export const CAUSE_ERRORS = {
-  notReady: "The cause columns are not in the database yet. Apply the migration first.",
+  notReady: "The reason columns are not in the database yet. Apply the migration first.",
   notFound: "This task is not in this course.",
-  validated: "A validated task takes no cause.",
-  unknownKey: "That is not one of the causes.",
+  validated: "A validated task takes no reason.",
+  unknownKey: "That is not one of the reasons.",
   badNote: "The note must be text.",
   noteTooLong: TASK_TABLE_TEXT.causeNoteTooLong(CAUSE_NOTE_MAX),
-  failed: "Could not save the cause.",
+  failed: "Could not save the reason.",
 } as const;
 
 /**

@@ -17,7 +17,7 @@ export async function POST(request: Request, { params }: Params) {
   const guard = await guardCourse(slug);
   if ("response" in guard) return guard.response;
   const body = await request.json().catch(() => null) as { cause?: unknown; note?: unknown } | null;
-  if (!body || typeof body !== "object") return NextResponse.json({ error: "Send the cause as JSON." }, { status: 400 });
+  if (!body || typeof body !== "object") return NextResponse.json({ error: "Send the reason as JSON." }, { status: 400 });
   const outcome = await saveCause(getSupabase() as unknown as CauseDb, guard.course.id, id, body, guard.identity.email, new Date().toISOString());
   return NextResponse.json(outcome.body, { status: outcome.status });
 }
