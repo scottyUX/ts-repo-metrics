@@ -225,7 +225,7 @@ grade only after an instructor releases it.
   a stale `specCommittedFirst` saved before #392. Both:
   full. Task file not first: none, always marked for instructor review. Not
   merged: partial. Tags play no part.
-- The other five criteria come from one OpenAI call per task with a strict JSON
+- The other five criteria come from one Claude API call per task with a strict JSON
   schema. Each must quote the submission; a quote that is missing or not found
   in the spec or diff marks it for review. The model and prompt version are
   stored with the grade. The grader reads test and source files that the task
@@ -252,8 +252,8 @@ Environment on the service that runs the worker:
 | Variable | Purpose |
 |---|---|
 | `CSE115A_WORKER=true` | Start the 15-second poller from `instrumentation.ts`. Run it on one service only. |
-| `OPENAI_API_KEY` | Grader calls. |
-| `CSE115A_GRADER_MODEL` | Optional; defaults to `gpt-4o`. |
+| `ANTHROPIC_API_KEY` | Grader calls (Claude API). |
+| `CSE115A_GRADER_MODEL` | Optional; a Claude model ID, defaults to `claude-opus-5-5`. |
 | `CSE115A_WORKER_SECRET` | Optional; enables `POST /api/cse115a/internal/jobs/tick` with header `x-cse115a-worker-secret`, which runs queued jobs on demand (`?limit=1..10`). |
 | `CSE115A_REPO_COPIES` | Optional; only `on` turns on the repo copies (a git bundle of each task's repository in the bucket `benchmark-snapshots`, in `repo_copy` jobs queued at Submit and from the Benchmark page). Needs the `repo_copy` migration first, `SUPABASE_SERVICE_ROLE_KEY` and the GitHub App variables. |
 
