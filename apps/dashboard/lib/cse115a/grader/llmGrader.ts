@@ -1,11 +1,11 @@
-import type { ChatCompletionCreateParamsNonStreaming } from "openai/resources/chat/completions";
+import type Anthropic from "@anthropic-ai/sdk";
 import { LLM_CRITERIA, criterion, pointsFor, type CriterionGrade, type Level } from "@/lib/cse115a/rubric";
 import { isTestPath, parseDiffFiles, type DiffFile } from "@/lib/cse115a/diff";
 import type { TaskSnapshot } from "@/lib/cse115a/submissionSnapshot";
 import { inMergeOrder } from "@/lib/cse115a/submissionSnapshot";
 import { extraCodePrsGraderNote, extraCodePrTruncatedNote, workPrGraderNote } from "@/lib/cse115a/workPr";
 
-// Scores the five judgment criteria of one task with a single OpenAI call.
+// Scores the five judgment criteria of one task with a single Claude API call.
 // Every criterion must quote its evidence; a quote that does not appear in the
 // submission (or no quote at all) marks the criterion for instructor review.
 
@@ -13,20 +13,22 @@ import { extraCodePrsGraderNote, extraCodePrTruncatedNote, workPrGraderNote } fr
 // no test files.", #431's note for a task whose code PR staff chose, or #437's note for a task with extra PRs) is
 // not a prompt change and needs no bump.
 export const GRADER_PROMPT_VERSION = "cse115a-grader-v5";
-export const DEFAULT_GRADER_MODEL = "gpt-4o";
+export const DEFAULT_GRADER_MODEL = "claude-opus-5-5";
+// Room for the model's thinking plus the JSON answer; a grade that hits it fails instead of being cut short.
+const MAX_OUTPUT_TOKENS = 16_000;
 
 const MAX_SPEC_CHARS = 20_000;
 const MAX_TEST_PATCH_CHARS = 40_000;
 const MAX_PATCH_CHARS = 30_000;
 
-/** The part of the OpenAI client the grader uses, so tests can pass a fake. */
+/** The part of the Anthropic client the grader uses, so tests can pass a fake. */
 export type ChatClient = {
-  chat: {
-    completions: {
-      create(params: ChatCompletionCreateParamsNonStreaming): PromiseLike<{
-        choices: Array<{ message: { content: string | null; refusal?: string | null } }>;
-      }>;
-    };
+  messages: {
+    create(params: Anthropic.MessageCreateParamsNonStreaming): PromiseLike<{
+      content: Array<Anthropic.ContentBlock | { type: "text"; text: string }>;
+      stop_reason: Anthropic.Message["stop_reason"];
+      stop_details?: { category?: string | null; explanation?: string | null } | null;
+    }>;
   };
 };
 
@@ -187,7 +189,7 @@ export function buildMessages(input: GraderInput) {
   return [
     { role: "system" as const, content: SYSTEM_PROMPT },
     { role: "user" as const, content: user },
-  ];
+  ] as const;
 }
 
 /**
@@ -233,17 +235,24 @@ export type LlmGradeResult = { criteria: CriterionGrade[]; model: string; prompt
 
 export async function gradeWithLlm(client: ChatClient, task: TaskSnapshot, model = graderModel(), prNotes: string[] = []): Promise<LlmGradeResult> {
   const input = graderInput(task, prNotes);
-  const response = await client.chat.completions.create({
+  const [system, user] = buildMessages(input);
+  // No temperature: current Claude models reject sampling settings. The schema keeps the answer to valid JSON.
+  const response = await client.messages.create({
     model,
-    temperature: 0,
-    messages: buildMessages(input),
-    response_format: { type: "json_schema", json_schema: { name: "cse115a_task_grade", strict: true, schema: GRADE_SCHEMA } },
+    max_tokens: MAX_OUTPUT_TOKENS,
+    system: system.content,
+    messages: [{ role: "user", content: user.content }],
+    output_config: { effort: "high", format: { type: "json_schema", schema: GRADE_SCHEMA } },
   });
-  const message = response.choices[0]?.message;
-  if (!message?.content) throw new Error(message?.refusal ? `The grader refused: ${message.refusal}` : "The grader returned no content.");
+  if (response.stop_reason === "refusal") {
+    throw new Error(`The grader refused: ${response.stop_details?.explanation || response.stop_details?.category || "no reason given"}`);
+  }
+  if (response.stop_reason === "max_tokens") throw new Error("The grader ran out of output room before finishing.");
+  const content = response.content.find((block): block is { type: "text"; text: string } => block.type === "text")?.text;
+  if (!content) throw new Error("The grader returned no content.");
   let raw: Record<string, RawCriterion>;
   try {
-    raw = JSON.parse(message.content);
+    raw = JSON.parse(content);
   } catch {
     throw new Error("The grader returned invalid JSON.");
   }

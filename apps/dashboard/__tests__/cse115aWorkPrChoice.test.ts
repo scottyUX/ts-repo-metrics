@@ -615,7 +615,7 @@ describe("7. grading a staff-chosen task", () => {
       evidenceQuotes: ["PR merged: yes", "task file first: no", "code PR chosen by staff: #5"] });
     // Without the staff choice, the same validation is "full", as before.
     expect(gradeProcess(task.validation, task.baseCommitSource, task.taskFileFirstCommit)).toMatchObject({ level: "full" });
-    const client = { chat: { completions: { create: async () => ({ choices: [{ message: { content: JSON.stringify(Object.fromEntries(["scope", "specs", "acceptance_criteria", "test_quality"].map((key) => [key, { level: "full", rationale: "ok", evidence_quotes: ["Cart totals"] }]))) } }] }) } } };
+    const client = { messages: { create: async () => ({ content: [{ type: "text" as const, text: JSON.stringify(Object.fromEntries(["scope", "specs", "acceptance_criteria", "test_quality"].map((key) => [key, { level: "full", rationale: "ok", evidence_quotes: ["Cart totals"] }]))) }], stop_reason: "end_turn" as const }) } };
     const graded = await gradeTask(client, task, "model-x");
     expect(graded.rubric.find((row) => row.name === "Process")).toMatchObject({ level: "none", needsReview: true, rationale: workPrProcessRationale(5, 7) });
     expect(graded.rubric.find((row) => row.name === "Tests pass")).toMatchObject({ level: "none" });

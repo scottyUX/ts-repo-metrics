@@ -511,7 +511,7 @@ describe("6. Tests pass (part 5)", () => {
     expect(lastMergedChecks(savedTask())).toBeNull();
     expect(gradeTestsPass(savedTask().checks)).toMatchObject({ rationale: "All 1 CI checks failed on the merge commit.", evidenceQuotes: ["test: failure"] });
 
-    const client = { chat: { completions: { create: async () => ({ choices: [{ message: { content: JSON.stringify(Object.fromEntries(["scope", "specs", "acceptance_criteria", "test_quality"].map((key) => [key, { level: "full", rationale: "ok", evidence_quotes: ["Apple picker"] }]))) } }] }) } } };
+    const client = { messages: { create: async () => ({ content: [{ type: "text" as const, text: JSON.stringify(Object.fromEntries(["scope", "specs", "acceptance_criteria", "test_quality"].map((key) => [key, { level: "full", rationale: "ok", evidence_quotes: ["Apple picker"] }]))) }], stop_reason: "end_turn" as const }) } };
     const graded = await gradeTask(client, task);
     expect(graded.rubric.find((row) => row.name === "Tests pass")).toMatchObject({ level: "full", evidenceQuotes: ["checks read on the merge commit of PR #14", "test: success", "lint: success"] });
     expect(graded.promptVersion).toBe("cse115a-grader-v5");
